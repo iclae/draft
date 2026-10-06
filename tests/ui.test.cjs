@@ -30,7 +30,7 @@ function openDraft({ alwaysOnTop = true, failPin = false } = {}) {
       core: { async invoke(command, args) {
         calls.push({ command, args });
         if (command === "load_draft") {
-          return { text: "已有草稿", alwaysOnTop, shortcutRegistered: true };
+          return { text: "已有草稿", alwaysOnTop };
         }
         if (command === "set_always_on_top" && failPin) throw new Error("系统错误");
       } },
@@ -49,11 +49,20 @@ test("置顶按钮恢复偏好，点击切换并恢复编辑焦点", async () =>
   await settle();
   const button = ui.elements.get("alwaysOnTop");
   assert.equal(button.getAttribute("aria-pressed"), "false");
+  assert.equal(button.title, "置顶");
+  assert.equal(button.getAttribute("aria-label"), "置顶");
   await button.handlers.click();
   assert.equal(button.getAttribute("aria-pressed"), "true");
+  assert.equal(button.title, "取消置顶");
+  assert.equal(button.getAttribute("aria-label"), "取消置顶");
   assert.equal(ui.calls.at(-1).command, "set_always_on_top");
   assert.equal(ui.calls.at(-1).args.on, true);
   assert.equal(ui.elements.get("editor").focused, true);
+  await button.handlers.click();
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+  assert.equal(button.title, "置顶");
+  assert.equal(button.getAttribute("aria-label"), "置顶");
+  assert.equal(ui.calls.at(-1).args.on, false);
 });
 
 test("置顶设置失败时保留原状态并显示中文错误", async () => {
@@ -77,4 +86,17 @@ test("草稿恢复和延迟保存、Escape 隐藏保持可用", async () => {
   assert.equal(ui.calls.at(-1).args.text, "新草稿");
   ui.events.keydown({ key: "Escape" });
   assert.equal(ui.calls.at(-1).command, "hide_window");
+});
+
+test("界面只显示置顶图标，不再显示或访问快捷键提示", async () => {
+  const html = readFileSync("src/index.html", "utf8");
+  const button = html.match(/<button\b[^>]*id="alwaysOnTop"[\s\S]*?<\/button>/)[0];
+  assert.match(button, /<svg\b/);
+  assert.match(button, /aria-label="置顶"/);
+  assert.match(button, /aria-hidden="true"/);
+  assert.doesNotMatch(button.replace(/<[^>]*>/g, ""), /\S/);
+  assert.doesNotMatch(html, /id="hint"|切换窗口/);
+  const ui = openDraft();
+  await settle();
+  assert.equal(ui.elements.has("hint"), false);
 });
