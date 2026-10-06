@@ -1,30 +1,26 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>draft</title>
+    <title>草稿</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <header class="chrome">
-      <label class="toggle">
-        <input id="alwaysOnTop" type="checkbox" />
-        Always on top
-      </label>
-      <label class="toggle">
-        <input id="autostart" type="checkbox" disabled />
-        开机自启
-      </label>
-      <span id="hint" class="hint"></span>
-    </header>
-    <p id="autostartError" class="error" role="alert" hidden></p>
     <textarea
       id="editor"
+      aria-label="草稿内容"
       autofocus
       spellcheck="false"
-      placeholder="Type…"
+      placeholder="写点什么……"
     ></textarea>
+    <footer class="status">
+      <span id="hint" class="hint"></span>
+      <span id="error" class="error" role="alert" hidden></span>
+      <button id="alwaysOnTop" type="button" aria-pressed="false" disabled>
+        置顶
+      </button>
+    </footer>
     <script src="main.js"></script>
   </body>
 </html>

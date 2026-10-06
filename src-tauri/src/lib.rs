@@ -5,8 +5,8 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{
-    menu::{MenuBuilder, SubmenuBuilder},
-    tray::TrayIconBuilder,
+    menu::{CheckMenuItem, MenuBuilder},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
@@ -17,17 +17,19 @@ use store::DraftState;
 struct AppState {
     draft: Mutex<DraftState>,
     shortcut_registered: bool,
-    autostart_error: Mutex<Option<String>>,
 }
 
 fn store_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("操作失败：{e}"))?;
     Ok(store::file_path(dir))
 }
 
 fn persist(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let draft = state.draft.lock().map_err(|e| e.to_string())?;
+    let draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
     store::save_to(&store_path(app)?, &draft)
 }
 
@@ -59,8 +61,6 @@ fn show_window(app: &AppHandle) {
 struct LoadPayload {
     text: String,
     always_on_top: bool,
-    autostart: bool,
-    autostart_error: Option<String>,
     shortcut: String,
     shortcut_registered: bool,
     store_path: String,
@@ -69,17 +69,14 @@ struct LoadPayload {
 #[tauri::command]
 fn load_draft(app: AppHandle) -> Result<LoadPayload, String> {
     let state = app.state::<AppState>();
-    let draft = state.draft.lock().map_err(|e| e.to_string())?.clone();
-    let autostart_error = state
-        .autostart_error
+    let draft = state
+        .draft
         .lock()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("操作失败：{e}"))?
         .clone();
     Ok(LoadPayload {
         text: draft.text,
         always_on_top: draft.always_on_top,
-        autostart: draft.autostart,
-        autostart_error,
         shortcut: config::GLOBAL_SHORTCUT.to_string(),
         shortcut_registered: state.shortcut_registered,
         store_path: store_path(&app)?.display().to_string(),
@@ -90,7 +87,7 @@ fn load_draft(app: AppHandle) -> Result<LoadPayload, String> {
 fn save_text(app: AppHandle, text: String) -> Result<(), String> {
     {
         let state = app.state::<AppState>();
-        let mut draft = state.draft.lock().map_err(|e| e.to_string())?;
+        let mut draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
         draft.text = text;
     }
     persist(&app)
@@ -99,11 +96,13 @@ fn save_text(app: AppHandle, text: String) -> Result<(), String> {
 #[tauri::command]
 fn set_always_on_top(app: AppHandle, on: bool) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
-        window.set_always_on_top(on).map_err(|e| e.to_string())?;
+        window
+            .set_always_on_top(on)
+            .map_err(|e| format!("操作失败：{e}"))?;
     }
     {
         let state = app.state::<AppState>();
-        let mut draft = state.draft.lock().map_err(|e| e.to_string())?;
+        let mut draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
         draft.always_on_top = on;
     }
     persist(&app)
@@ -111,22 +110,24 @@ fn set_always_on_top(app: AppHandle, on: bool) -> Result<(), String> {
 
 fn apply_autostart(app: &AppHandle, on: bool) -> Result<(), String> {
     let manager = app.autolaunch();
-    if manager.is_enabled().map_err(|e| e.to_string())? != on {
+    if manager.is_enabled().map_err(|e| format!("操作失败：{e}"))? != on {
         if on {
-            manager.enable().map_err(|e| e.to_string())?;
+            manager.enable().map_err(|e| format!("操作失败：{e}"))?;
         } else {
-            manager.disable().map_err(|e| e.to_string())?;
+            manager.disable().map_err(|e| format!("操作失败：{e}"))?;
         }
     }
     Ok(())
 }
 
-#[tauri::command]
 fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let mut draft = state.draft.lock().map_err(|e| e.to_string())?;
+    let mut draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
     let path = store_path(&app)?;
-    let previous = app.autolaunch().is_enabled().map_err(|e| e.to_string())?;
+    let previous = app
+        .autolaunch()
+        .is_enabled()
+        .map_err(|e| format!("操作失败：{e}"))?;
     apply_autostart(&app, on)?;
 
     let mut next = draft.clone();
@@ -139,7 +140,6 @@ fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
         };
     }
     *draft = next;
-    *state.autostart_error.lock().map_err(|e| e.to_string())? = None;
     Ok(())
 }
 
@@ -150,34 +150,25 @@ fn hide_window(app: AppHandle) {
     }
 }
 
-fn build_menu(app: &tauri::App) -> tauri::Result<()> {
-    let file = SubmenuBuilder::new(app, "File")
-        .text("hide", "Hide Window")
-        .separator()
-        .quit()
-        .build()?;
-    let edit = SubmenuBuilder::new(app, "Edit")
-        .undo()
-        .redo()
-        .separator()
-        .cut()
-        .copy()
-        .paste()
-        .select_all()
-        .build()?;
-    let view = SubmenuBuilder::new(app, "View")
-        .text("always-on-top", "Always on Top")
-        .build()?;
-    let menu = MenuBuilder::new(app).items(&[&file, &edit, &view]).build()?;
-    app.set_menu(menu)?;
-    Ok(())
-}
-
-fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+fn build_tray(app: &tauri::App, autostart_failed: bool) -> tauri::Result<()> {
+    let on = app.state::<AppState>().draft.lock().unwrap().autostart;
+    let autostart = CheckMenuItem::with_id(
+        app,
+        "tray-autostart",
+        if autostart_failed {
+            "开机自启（设置失败，请重试）"
+        } else {
+            "开机自启"
+        },
+        true,
+        on,
+        None::<&str>,
+    )?;
     let menu = MenuBuilder::new(app)
-        .text("tray-show", "Show")
+        .text("tray-show", "显示")
+        .item(&autostart)
         .separator()
-        .text("tray-quit", "Quit")
+        .text("tray-quit", "退出")
         .build()?;
     let icon = app
         .default_window_icon()
@@ -185,13 +176,37 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "缺少托盘图标"))?;
     TrayIconBuilder::with_id("draft-tray")
         .icon(icon)
-        .tooltip("draft")
+        .tooltip("草稿")
         .menu(&menu)
-        .show_menu_on_left_click(true)
-        .on_menu_event(|app, event| match event.id().as_ref() {
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id().as_ref() {
             "tray-show" => show_window(app),
+            "tray-autostart" => {
+                let previous = app.state::<AppState>().draft.lock().unwrap().autostart;
+                match set_autostart(app.clone(), !previous) {
+                    Ok(()) => {
+                        let _ = autostart.set_checked(!previous);
+                        let _ = autostart.set_text("开机自启");
+                    }
+                    Err(error) => {
+                        let _ = autostart.set_checked(previous);
+                        let _ = autostart.set_text("开机自启（设置失败，请重试）");
+                        eprintln!("开机自启设置失败：{error}");
+                    }
+                }
+            }
             "tray-quit" => app.exit(0),
             _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_window(tray.app_handle());
+            }
         })
         .build(app)?;
     Ok(())
@@ -200,14 +215,19 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .enable_macos_default_menu(false)
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
         .setup(|app| {
-            let path = store_path(app.handle()).unwrap_or_else(|_| std::path::PathBuf::from("scratch.json"));
+            let path = store_path(app.handle())
+                .unwrap_or_else(|_| std::path::PathBuf::from("scratch.json"));
             let draft = store::load_from(&path);
             let autostart_error = apply_autostart(app.handle(), draft.autostart).err();
+            if let Some(error) = &autostart_error {
+                eprintln!("恢复开机自启设置失败：{error}");
+            }
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(draft.always_on_top);
@@ -233,7 +253,7 @@ pub fn run() {
                         Ok(()) => true,
                         Err(_) => {
                             eprintln!(
-                                "Failed to register global shortcut \"{}\". It may already be in use.",
+                                "注册全局热键 \"{}\" 失败，可能已被占用。",
                                 config::GLOBAL_SHORTCUT
                             );
                             false
@@ -246,31 +266,11 @@ pub fn run() {
                 }
             };
 
-            let _ = build_menu(app);
-
             app.manage(AppState {
                 draft: Mutex::new(draft),
                 shortcut_registered: shortcut_ok,
-                autostart_error: Mutex::new(autostart_error),
             });
-            build_tray(app)?;
-
-            app.on_menu_event(|app, event| match event.id().as_ref() {
-                "hide" => hide_window(app.clone()),
-                "always-on-top" => {
-                    let next = {
-                        let state = app.state::<AppState>();
-                        state
-                            .draft
-                            .lock()
-                            .map(|d| !d.always_on_top)
-                            .unwrap_or(true)
-                    };
-                    let _ = set_always_on_top(app.clone(), next);
-                    let _ = app.emit("always-on-top", next);
-                }
-                _ => {}
-            });
+            build_tray(app, autostart_error.is_some())?;
 
             if std::env::var("DRAFT_SMOKE").ok().as_deref() == Some("1") {
                 let handle = app.handle().clone();
@@ -283,9 +283,9 @@ pub fn run() {
                     eprintln!(
                         "{}",
                         if ok {
-                            "SMOKE: window visible"
+                            "冒烟检查：窗口可见"
                         } else {
-                            "SMOKE: window not visible"
+                            "冒烟检查：窗口不可见"
                         }
                     );
                     handle.exit(if ok { 0 } else { 1 });
@@ -304,9 +304,8 @@ pub fn run() {
             load_draft,
             save_text,
             set_always_on_top,
-            set_autostart,
             hide_window
         ])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .expect("运行草稿应用失败");
 }

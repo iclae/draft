@@ -43,10 +43,10 @@ pub fn load_from(path: &Path) -> DraftState {
 
 pub fn save_to(path: &Path, state: &DraftState) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(dir).map_err(|e| format!("创建草稿目录失败：{e}"))?;
     }
-    let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())
+    let json = serde_json::to_string_pretty(state).map_err(|e| format!("生成草稿数据失败：{e}"))?;
+    fs::write(path, json).map_err(|e| format!("写入草稿文件失败：{e}"))
 }
 
 #[cfg(test)]
