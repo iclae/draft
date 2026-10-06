@@ -1,87 +1,61 @@
-# draft
+# draft（草稿）
 
-Minimal desktop scratchpad (Tot / Drafts-inspired **v0**). One floating note, always-on-top, global hotkey, local persistence. **No sync.**
+简洁的桌面草稿应用：一个浮动输入面，支持置顶、全局热键和本地保存，不同步到云端。使用 Tauri 2 与原生 HTML/CSS/JS，无界面框架。
 
-## Stack
+## 运行
 
-**Tauri 2** + plain HTML/CSS/JS (no UI framework).
+需要 Node.js 20+、Rust stable（建议 1.90+），以及 macOS 12+、Windows 10/11 或带 WebKitGTK 4.1 的 Linux 桌面。
 
-Locked to Tauri 2 (not Electron) so **macOS 12 Monterey** is supported. Current Electron requires macOS 13+; Tauri 2’s default floor is macOS 10.13, and this app sets `bundle.macOS.minimumSystemVersion` to **12.0**. Same codebase targets Windows (and Linux for smoke tests).
-
-Change the default shortcut in [`src-tauri/src/config.rs`](src-tauri/src/config.rs).
-
-## Prerequisites
-
-- **Node.js 20+** (npm)
-- **Rust stable** (1.90+ recommended; this repo has `rust-toolchain.toml` → `stable`)
-- **macOS 12+** (Monterey or newer), **Windows 10/11**, or Linux with WebKitGTK 4.1
-
-Linux packages (Debian/Ubuntu):
+Linux（Debian/Ubuntu）依赖：
 
 ```bash
 sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf libssl-dev libayatana-appindicator3-dev
 ```
-
-## Run
 
 ```bash
 npm install
 npm start
 ```
 
-Same commands on **macOS 12+**, **Windows**, and **Linux**. First `tauri dev` compiles Rust (slow); later runs are faster.
+首次运行会编译 Rust，后续启动更快。窗口启动后聚焦编辑区。运行 `npm test` 检查前端交互和草稿持久化；Linux 可运行 `npm run smoke` 检查窗口启动。
 
-On launch a small window appears, focused, with the caret in the editor.
+## 使用
 
-Verify persistence without a GUI: `npm test`. Window smoke (Linux): `npm run smoke`.
-
-## What works (v0)
-
-| Behavior | Default |
+| 功能 | 行为 |
 | --- | --- |
-| Always on top | **On** at first launch. Toggle in the chrome bar or **View → Always on Top**. Preference is saved. |
-| Global shortcut | **Ctrl+Shift+Space** (Windows/Linux) / **Cmd+Shift+Space** (macOS). Toggles show/hide; if visible but unfocused, focuses the window. |
-| Persistence | Draft text + pin + autostart preferences in `scratch.json` under the OS app-data dir. Survives restarts. Older files default autostart to **Off**. |
-| Close button | Hides the window (app stays running so the hotkey still works). Quit via **File → Quit** / Cmd+Q / Ctrl+Q. Escape hides. |
-| System tray | Uses the existing app icon. Open its menu and choose **Show** to show/unminimize/focus the editor, or **Quit** to exit the process. |
-| Start at login | Toggle **开机自启** in the chrome bar. **Off** by default. Uses `tauri-plugin-autostart` and saves `autostart` in `scratch.json`. Registration is restored from the saved preference on launch; errors appear below the bar. |
+| 中文界面 | 窗口标题、输入提示、快捷键说明、错误反馈和托盘菜单均使用中文。 |
+| 置顶 | 首次启动默认开启。右下角小按钮点击切换，高亮及 `aria-pressed` 表示当前状态，偏好保存在 `scratch.json`。按钮位于编辑区外，不遮挡文字。 |
+| 全局热键 | Windows/Linux：**Ctrl+Shift+空格**；macOS：**Cmd+Shift+空格**。窗口隐藏时显示，未聚焦时聚焦，已聚焦时隐藏。可在 `src-tauri/src/config.rs` 修改。 |
+| 本地保存 | 输入停止 250 毫秒后保存；草稿、置顶与开机自启偏好写入应用数据目录的 `scratch.json`，重启后恢复。旧文件的自启默认为关闭。 |
+| 关窗 | 关闭按钮或 Escape 隐藏窗口，进程继续运行，热键仍可用。完全退出请用托盘右键菜单的「退出」。 |
+| 托盘左键 | Windows/macOS 单击直接显示、取消最小化并聚焦编辑区，不弹出菜单；窗口已显示时仍保持显示。 |
+| 托盘右键 | 菜单提供「显示」、可勾选的「开机自启」和「退出」。 |
+| 开机自启 | 仅在托盘右键菜单设置，默认关闭。勾选状态保存并在启动时恢复系统注册。设置失败时菜单项显示「设置失败，请重试」，勾选保持原偏好，详情写入日志；编辑区上方没有自启控件或错误条。 |
+| 原生菜单栏 | 移除 File、Edit、View 整条应用菜单，macOS 默认菜单也关闭；编辑区沿用系统剪贴板快捷键。 |
 
-Typical store path:
+草稿文件位置：
 
-- macOS: `~/Library/Application Support/com.iclae.draft/scratch.json`
-- Windows: `%APPDATA%\com.iclae.draft\scratch.json`
-- Linux: `~/.local/share/com.iclae.draft/scratch.json`
+- macOS：`~/Library/Application Support/com.iclae.draft/scratch.json`
+- Windows：`%APPDATA%\com.iclae.draft\scratch.json`
+- Linux：`~/.local/share/com.iclae.draft/scratch.json`
 
-## Verify tray and autostart
+## 验证界面与回归
 
-1. Run `npm start` in a desktop session. Find the draft icon in the macOS menu bar, Windows notification area (possibly under hidden icons), or Linux tray. Close the window: it must hide while the app keeps running. Open the tray menu (**right-click on Linux**) and choose **Show**: the editor must appear and receive focus. Repeat while the window is visible: **Show** must keep it visible.
-2. Enter text and wait at least 250 ms for saving. Toggle always-on-top, then enable **开机自启**. Check that `scratch.json` contains the text, `alwaysOnTop`, and `"autostart": true`, with no error shown. Toggle it off and verify `"autostart": false` and removal of the OS registration; the draft and pin preference must survive both changes.
-3. Enable it again and choose tray **Quit**. The tray icon must disappear, the process must exit, and the global shortcut must stop working. Relaunch: the draft, pin, and autostart checkbox must be restored. Close to hide and verify **Cmd+Shift+Space** (macOS) / **Ctrl+Shift+Space** (Windows/Linux) still shows/focuses the window and toggles hide when focused.
-4. For the login check, use `npm run build` and install/place the app at a stable path first. Enable autostart from that copy, quit it, then sign out and sign back in: draft must launch. Disable autostart, quit, and repeat: draft must not launch. Autostart means **user login**, not boot before login. Development mode registers the development executable; moving/deleting it invalidates that entry. Disable the setting before removing or relocating that copy.
+1. 启动应用：文字、placeholder、热键提示均为中文，输入区上方没有控件，没有原生菜单栏。输入多行文字，确认右下角置顶按钮不遮挡内容；在编辑区检查复制、剪切、粘贴、全选快捷键（Windows/Linux 用 Ctrl，macOS 用 Cmd）。
+2. 在 Windows/macOS 单击托盘图标：窗口显示并聚焦，无左键菜单；窗口已显示或最小化时重复检查。右键应看到「显示」「开机自启」「退出」。Linux 使用右键「显示」。
+3. 输入文字，等待至少 250 毫秒；点击置顶按钮，检查高亮与按下状态。确认 `scratch.json` 的文字和 `alwaysOnTop` 正确。重启后文字和置顶状态应恢复。
+4. 通过托盘菜单开启、关闭自启，检查勾选及 `scratch.json` 的 `autostart`，文字和置顶偏好应保留。若设置失败，应在托盘看到中文错误提示，输入区不增加提示条。退出再启动，菜单勾选应恢复。
+5. 关窗应隐藏但不退出；全局热键应能重新显示并聚焦，再按隐藏。右键「显示」也应恢复窗口。托盘「退出」应结束进程，移除图标并释放热键。
 
-OS registrations to inspect while toggling:
+`npm test` 使用 Node.js 内置测试运行器验证置顶切换、失败反馈、草稿恢复/保存和 Escape 隐藏，使用 Rust 测试验证旧文件兼容及文字、置顶、自启的保存读取。这些测试不代替 Windows/macOS 的真实托盘、菜单栏和剪贴板实测。
 
-- **macOS 12+:** `~/Library/LaunchAgents/draft.plist`. The plugin is pinned to **2.5.1** (`auto-launch` 0.5) and explicitly uses **LaunchAgent** to avoid the newer SMAppService dependency. The app keeps `minimumSystemVersion` at **12.0**. This is a per-user LaunchAgent; do not expect an AppleScript login item or require the macOS 13+ login-item API. System policy may block background launches.
-- **Windows:** Inspect the `draft` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` with `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v draft`. When running elevated, also inspect `HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`: the underlying library can select a machine registration when permitted. Verify enable/disable using the same privilege level. Task Manager startup controls or administrator policy can affect launching; the checkbox records the app preference.
-- **Linux:** the `draft.desktop` entry in the user's XDG autostart directory (normally `~/.config/autostart`). Login launching requires a desktop session that processes XDG autostart; headless shells, containers, or sessions that ignore it cannot verify login launch.
+## 自启与平台注意
 
-Run `npm test` for persistence tests (default off, old-file loading, and on/off round trips retaining text and pin). These tests do not exercise a desktop tray or an actual login. Both tray and autostart are controlled in Rust; the frontend calls `set_autostart` so the OS change and preference write stay together, without direct plugin IPC permissions.
+自启指**用户登录后启动**，不是登录前开机启动。真实登录验证应使用安装在固定路径的应用：开启后退出、注销再登录检查启动；关闭后重复检查不启动。开发模式注册的是开发可执行文件，移动或删除前应关闭自启。本次不交付打包或签名产物。
 
-## Platform caveats
+- **macOS 12+**：保持最低版本 12.0。自启插件固定为 2.5.1，使用 LaunchAgent，注册文件为 `~/Library/LaunchAgents/draft.plist`，不依赖 macOS 13+ 的 SMAppService。系统策略可能阻止后台启动。
+- **Windows**：检查 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `draft` 项；提权运行时也检查 `HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`。开启和关闭应使用相同权限。任务管理器或管理员策略可能影响登录启动；全屏独占程序和部分提权窗口可能影响置顶或热键。
+- **Linux**：自启注册通常位于 `~/.config/autostart/draft.desktop`。需要支持 XDG 自启的桌面会话。托盘需要 AppIndicator 库及支持的面板或扩展；Tauri 在 Linux 不提供托盘点击事件，也不支持关闭左键菜单，因此需右键选择「显示」。Wayland 可能限制热键和置顶，X11 更适合验证。无头冒烟测试不能证明真实托盘图标可见或登录后启动。
+- **热键冲突**：注册失败会在窗口底部显示中文提示，可修改 `GLOBAL_SHORTCUT` 后重启。
 
-- **macOS 12+** is the supported floor. Older 10.13–11 may still build if you lower `minimumSystemVersion`; this slice does not target them.
-- **Global shortcut collision:** If the accelerator is taken, registration fails (chrome bar says so). Change `GLOBAL_SHORTCUT` in `src-tauri/src/config.rs`.
-- **Windows:** Full-screen exclusive games and some elevated windows ignore always-on-top and hotkeys.
-- **Linux:** Shortcut and stacking depend on the compositor. Wayland often restricts global hotkeys and always-on-top; X11 is more reliable for this demo. `tauri dev` needs WebKitGTK 4.1.
-- **Linux tray:** Requires an AppIndicator library (for example `libayatana-appindicator3-dev`) and a desktop panel/extension that displays AppIndicator icons. Some GNOME setups need an AppIndicator extension. Linux does not deliver Tauri tray click events or support its left-click menu setting; use the context menu's **Show / Quit**. A headless smoke run cannot prove that a tray icon is visible.
-- **Not packaged/signed:** `npm start` runs from source. No auto-update or signed installers in v0; packaged login behavior still needs verification on each target OS.
-
-## Out of scope (this slice)
-
-Cloud sync, accounts, formatting toolbar, folders/tags, iOS, plugin system, multi-note workspace.
-
-## Next steps
-
-- User-facing shortcut recorder (instead of editing `config.rs`)
-- `npm run build` packaging (unsigned dmg/msi/appimage)
-- Multiple named pads if one surface is not enough
+本次只调整中文界面、托盘行为、自启入口、菜单栏和置顶按钮；不包含快捷键录制、打包或多笔记。

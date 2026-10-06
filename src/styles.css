@@ -35,43 +35,53 @@ body {
   flex-direction: column;
 }
 
-.chrome {
+.status {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 6px 10px;
-  background: var(--chrome);
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
-  user-select: none;
+  gap: 8px;
+  padding: 0 8px 6px 14px;
+  font-size: 11px;
 }
 
 .error {
-  margin: 0;
-  padding: 6px 10px;
   color: var(--fg);
-  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-.toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
 .hint {
+  min-width: 0;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#alwaysOnTop {
+  flex-shrink: 0;
   margin-left: auto;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+#alwaysOnTop[aria-pressed="true"] {
+  background: var(--chrome);
+  color: var(--fg);
+  border-color: var(--muted);
+}
+
+#alwaysOnTop:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
 }
 
 #editor {
   flex: 1;
+  min-height: 0;
   width: 100%;
   border: 0;
   resize: none;

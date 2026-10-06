@@ -2,13 +2,13 @@
   "name": "draft",
   "private": true,
   "version": "0.1.0",
-  "description": "Minimal always-on-top scratchpad (Tot/Drafts-inspired v0)",
+  "description": "简洁的桌面置顶草稿",
   "scripts": {
     "start": "tauri dev",
     "dev": "tauri dev",
     "build": "tauri build",
     "tauri": "tauri",
-    "test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test": "node tests/ui.test.cjs && cargo test --manifest-path src-tauri/Cargo.toml",
     "smoke": "DRAFT_SMOKE=1 tauri dev"
   },
   "devDependencies": {
