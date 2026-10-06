@@ -4,7 +4,6 @@
   --fg: #1c1917;
   --chrome: #efeae2;
   --muted: #78716c;
-  --border: #e7e0d6;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -14,7 +13,6 @@
     --fg: #f5f0e8;
     --chrome: #292524;
     --muted: #a8a29e;
-    --border: #44403c;
   }
 }
 
@@ -55,7 +53,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: 5px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 5px;
   background: transparent;
   color: var(--muted);
@@ -66,7 +64,18 @@ body {
 #alwaysOnTop[aria-pressed="true"] {
   background: var(--chrome);
   color: var(--fg);
-  border-color: var(--muted);
+}
+
+#alwaysOnTop .pin-upright {
+  display: none;
+}
+
+#alwaysOnTop[aria-pressed="true"] .pin-upright {
+  display: block;
+}
+
+#alwaysOnTop[aria-pressed="true"] .pin-angled {
+  display: none;
 }
 
 #alwaysOnTop:focus-visible {

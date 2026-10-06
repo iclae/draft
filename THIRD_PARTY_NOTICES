@@ -1,8 +1,10 @@
 第三方图标声明
 
-src/index.html 中的置顶图标采用 Bootstrap Icons 的 pin-angle。
-来源：https://icons.getbootstrap.com/icons/pin-angle/
-源码：https://github.com/twbs/icons/blob/main/icons/pin-angle.svg
+src/index.html 中的置顶图标采用 Bootstrap Icons 的 pin-fill 和 pin-angle-fill。
+竖立图钉来源：https://icons.getbootstrap.com/icons/pin-fill/
+竖立图钉源码：https://github.com/twbs/icons/blob/main/icons/pin-fill.svg
+斜向图钉来源：https://icons.getbootstrap.com/icons/pin-angle-fill/
+斜向图钉源码：https://github.com/twbs/icons/blob/main/icons/pin-angle-fill.svg
 许可：https://github.com/twbs/icons/blob/main/LICENSE
 许可类型：MIT。图形路径保留原样，仅调整尺寸和无障碍属性。
 以下保留版权及许可原文，以满足再分发条件：
