@@ -44,6 +44,32 @@ function openDraft({ alwaysOnTop = true, failPin = false } = {}) {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+test("置顶状态显示正常色竖实心图钉，非置顶显示淡色斜实心图钉且按钮无边框", () => {
+  const html = readFileSync("src/index.html", "utf8");
+  const css = readFileSync("src/styles.css", "utf8");
+  const button = html.match(/<button\b[^>]*id="alwaysOnTop"[\s\S]*?<\/button>/)[0];
+  const upright = button.match(/<svg\b[^>]*class="pin-upright"[\s\S]*?<\/svg>/)?.[0];
+  const angled = button.match(/<svg\b[^>]*class="pin-angled"[\s\S]*?<\/svg>/)?.[0];
+  assert.ok(upright, "竖立图钉存在");
+  assert.ok(angled, "斜向图钉存在");
+  assert.match(upright, /fill="currentColor"/);
+  assert.match(angled, /fill="currentColor"/);
+  assert.match(upright, /aria-hidden="true"/);
+  assert.match(angled, /aria-hidden="true"/);
+  assert.match(upright, /<path d="M4\.146\.146/);
+  assert.match(angled, /<path d="M9\.828\.722/);
+  assert.notEqual(upright.match(/d="([^"]+)"/)[1], angled.match(/d="([^"]+)"/)[1]);
+  const normal = css.match(/#alwaysOnTop\s*\{([^}]+)\}/)[1];
+  const pressed = css.match(/#alwaysOnTop\[aria-pressed="true"\]\s*\{([^}]+)\}/)[1];
+  assert.match(normal, /border:\s*0\s*;/);
+  assert.match(normal, /color:\s*var\(--muted\)/);
+  assert.match(pressed, /color:\s*var\(--fg\)/);
+  assert.doesNotMatch(pressed, /border/);
+  assert.match(css, /#alwaysOnTop\s+\.pin-upright\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(css, /#alwaysOnTop\[aria-pressed="true"\]\s+\.pin-upright\s*\{\s*display:\s*block;\s*\}/);
+  assert.match(css, /#alwaysOnTop\[aria-pressed="true"\]\s+\.pin-angled\s*\{\s*display:\s*none;\s*\}/);
+});
+
 test("置顶按钮恢复偏好，点击切换并恢复编辑焦点", async () => {
   const ui = openDraft({ alwaysOnTop: false });
   await settle();
