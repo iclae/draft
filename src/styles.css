@@ -37,6 +37,7 @@ body {
 
 .chrome {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 6px 10px;
@@ -44,6 +45,14 @@ body {
   border-bottom: 1px solid var(--border);
   font-size: 12px;
   user-select: none;
+}
+
+.error {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--fg);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .toggle {

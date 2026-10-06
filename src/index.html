@@ -12,8 +12,13 @@
         <input id="alwaysOnTop" type="checkbox" />
         Always on top
       </label>
+      <label class="toggle">
+        <input id="autostart" type="checkbox" disabled />
+        开机自启
+      </label>
       <span id="hint" class="hint"></span>
     </header>
+    <p id="autostartError" class="error" role="alert" hidden></p>
     <textarea
       id="editor"
       autofocus
