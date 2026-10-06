@@ -10,13 +10,11 @@ use tauri::{
     AppHandle, Emitter, Manager, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use store::DraftState;
 
 struct AppState {
     draft: Mutex<DraftState>,
-    shortcut_registered: bool,
 }
 
 fn store_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -31,19 +29,6 @@ fn persist(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
     store::save_to(&store_path(app)?, &draft)
-}
-
-fn toggle_window(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
-    let visible = window.is_visible().unwrap_or(false);
-    let focused = window.is_focused().unwrap_or(false);
-    if visible && focused {
-        let _ = window.hide();
-        return;
-    }
-    show_window(app);
 }
 
 fn show_window(app: &AppHandle) {
@@ -61,8 +46,6 @@ fn show_window(app: &AppHandle) {
 struct LoadPayload {
     text: String,
     always_on_top: bool,
-    shortcut: String,
-    shortcut_registered: bool,
     store_path: String,
 }
 
@@ -77,8 +60,6 @@ fn load_draft(app: AppHandle) -> Result<LoadPayload, String> {
     Ok(LoadPayload {
         text: draft.text,
         always_on_top: draft.always_on_top,
-        shortcut: config::GLOBAL_SHORTCUT.to_string(),
-        shortcut_registered: state.shortcut_registered,
         store_path: store_path(&app)?.display().to_string(),
     })
 }
@@ -235,40 +216,8 @@ pub fn run() {
                 let _ = window.emit("focus-editor", ());
             }
 
-            #[cfg(desktop)]
-            app.handle().plugin(
-                tauri_plugin_global_shortcut::Builder::new()
-                    .with_handler(|app, _shortcut, event| {
-                        if event.state() == ShortcutState::Pressed {
-                            toggle_window(app);
-                        }
-                    })
-                    .build(),
-            )?;
-
-            let shortcut_ok = {
-                #[cfg(desktop)]
-                {
-                    match app.global_shortcut().register(config::GLOBAL_SHORTCUT) {
-                        Ok(()) => true,
-                        Err(_) => {
-                            eprintln!(
-                                "注册全局热键 \"{}\" 失败，可能已被占用。",
-                                config::GLOBAL_SHORTCUT
-                            );
-                            false
-                        }
-                    }
-                }
-                #[cfg(not(desktop))]
-                {
-                    false
-                }
-            };
-
             app.manage(AppState {
                 draft: Mutex::new(draft),
-                shortcut_registered: shortcut_ok,
             });
             build_tray(app, autostart_error.is_some())?;
 

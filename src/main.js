@@ -4,17 +4,8 @@ const { listen } = window.__TAURI__.event;
 const editor = document.getElementById("editor");
 const alwaysOnTop = document.getElementById("alwaysOnTop");
 const error = document.getElementById("error");
-const hint = document.getElementById("hint");
 
 let saveTimer = null;
-
-function shortcutLabel(shortcut) {
-  return shortcut
-    .replace("CommandOrControl", "Ctrl/Cmd")
-    .replace("Command+", "Cmd+")
-    .replace("Control+", "Ctrl+")
-    .replace("Space", "空格");
-}
 
 function showError(message) {
   error.textContent = message;
@@ -39,7 +30,9 @@ function focusEditor() {
 
 function updatePin(on) {
   alwaysOnTop.setAttribute("aria-pressed", String(on));
-  alwaysOnTop.title = on ? "取消置顶" : "置顶窗口";
+  const label = on ? "取消置顶" : "置顶";
+  alwaysOnTop.title = label;
+  alwaysOnTop.setAttribute("aria-label", label);
 }
 
 async function init() {
@@ -48,12 +41,6 @@ async function init() {
     editor.value = state.text ?? "";
     updatePin(Boolean(state.alwaysOnTop));
     alwaysOnTop.disabled = false;
-
-    const shortcut = state.shortcut || "CommandOrControl+Shift+Space";
-    const label = shortcutLabel(shortcut);
-    hint.textContent = state.shortcutRegistered
-      ? `${label} 显示或隐藏窗口`
-      : `${label} 注册失败，可能已被占用`;
   } catch {
     showError("草稿加载失败，请重新打开应用。");
   }
