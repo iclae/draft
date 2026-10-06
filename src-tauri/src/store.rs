@@ -12,6 +12,8 @@ pub struct DraftState {
     pub text: String,
     #[serde(default = "default_always_on_top")]
     pub always_on_top: bool,
+    #[serde(default)]
+    pub autostart: bool,
 }
 
 fn default_always_on_top() -> bool {
@@ -23,6 +25,7 @@ impl Default for DraftState {
         Self {
             text: String::new(),
             always_on_top: config::ALWAYS_ON_TOP_DEFAULT,
+            autostart: false,
         }
     }
 }
@@ -51,7 +54,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn roundtrip_text_and_pin() {
+    fn roundtrip_text_pin_and_autostart() {
         let dir = std::env::temp_dir().join(format!("draft-store-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("scratch.json");
@@ -60,12 +63,14 @@ mod tests {
         let missing = load_from(&path);
         assert_eq!(missing.text, "");
         assert!(missing.always_on_top);
+        assert!(!missing.autostart);
 
         save_to(
             &path,
             &DraftState {
                 text: "hello\nworld".into(),
                 always_on_top: false,
+                autostart: true,
             },
         )
         .unwrap();
@@ -73,7 +78,25 @@ mod tests {
         let loaded = load_from(&path);
         assert_eq!(loaded.text, "hello\nworld");
         assert!(!loaded.always_on_top);
+        assert!(loaded.autostart);
+
+        let mut disabled = loaded;
+        disabled.autostart = false;
+        save_to(&path, &disabled).unwrap();
+        let loaded = load_from(&path);
+        assert!(!loaded.autostart);
+        assert_eq!(loaded.text, "hello\nworld");
+        assert!(!loaded.always_on_top);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_draft_defaults_autostart_to_off() {
+        let draft: DraftState =
+            serde_json::from_str(r#"{"text":"已有草稿","alwaysOnTop":false}"#).unwrap();
+        assert_eq!(draft.text, "已有草稿");
+        assert!(!draft.always_on_top);
+        assert!(!draft.autostart);
     }
 }
