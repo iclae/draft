@@ -60,3 +60,7 @@ npm start
 ## 图标来源与许可
 
 右下角置顶图标内嵌于 `src/index.html`，采用 [Bootstrap Icons 的 pin-angle](https://icons.getbootstrap.com/icons/pin-angle/)，来源为 Bootstrap Authors，按 [MIT 许可](https://github.com/twbs/icons/blob/main/LICENSE)使用。仅调整尺寸和无障碍属性，图形路径保留原样；无需新增依赖或联网加载。版权与完整许可原文见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
+
+## Agent skills
+
+项目级工程技能来自 [backnotprop/pstack](https://github.com/backnotprop/pstack)（见 `PSTACK-VENDOR.md`），供 Cursor / Claude Code / Codex 等从仓库加载。应用本机验证技能在 `.cursor/skills/verify-draft/`。
