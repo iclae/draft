@@ -1,0 +1,1 @@
+pstack skills vendored here (mirrors `.cursor/skills/`). Attribution, MIT license (Copyright (c) 2026 Lauren Tan), and upstream commit: see [../../.cursor/skills/PSTACK-VENDOR.md](../../.cursor/skills/PSTACK-VENDOR.md) and [../../.cursor/skills/PSTACK-LICENSE](../../.cursor/skills/PSTACK-LICENSE).
