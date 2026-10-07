@@ -56,7 +56,29 @@ fn show_window(app: &AppHandle) {
     let _ = window.emit("focus-editor", ());
 }
 
-fn set_hotkey_menu_text(app: &AppHandle, failed: bool) {
+fn display_shortcut(chord: &str) -> String {
+    chord
+        .replace("CommandOrControl", "Ctrl")
+        .replace("Command", "Cmd")
+        .replace("Control", "Ctrl")
+}
+
+fn hotkey_set_menu_label(chord: &str, failed: bool) -> String {
+    let display = display_shortcut(chord);
+    if failed {
+        if display.is_empty() {
+            "设置召唤热键（注册失败，请重试）".into()
+        } else {
+            format!("设置召唤热键（{display}）（注册失败，请重试）")
+        }
+    } else if display.is_empty() {
+        "设置召唤热键".into()
+    } else {
+        format!("设置召唤热键（{display}）")
+    }
+}
+
+fn set_hotkey_menu_text(app: &AppHandle, chord: &str, failed: bool) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
@@ -66,12 +88,7 @@ fn set_hotkey_menu_text(app: &AppHandle, failed: bool) {
     let Some(item) = guard.as_ref() else {
         return;
     };
-    let text = if failed {
-        "设置召唤热键（注册失败，请重试）"
-    } else {
-        "设置召唤热键"
-    };
-    let _ = item.set_text(text);
+    let _ = item.set_text(hotkey_set_menu_label(chord, failed));
 }
 
 fn register_shortcut(app: &AppHandle, chord: &str) -> Result<(), String> {
@@ -102,12 +119,12 @@ fn set_global_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
         if !shortcut.is_empty() {
             register_shortcut(&app, &shortcut)?;
         }
-        set_hotkey_menu_text(&app, false);
+        set_hotkey_menu_text(&app, &shortcut, false);
         return Ok(());
     }
 
     register_shortcut(&app, &shortcut).map_err(|error| {
-        set_hotkey_menu_text(&app, true);
+        set_hotkey_menu_text(&app, &previous, true);
         error
     })?;
     unregister_shortcut(&app, &previous);
@@ -118,14 +135,14 @@ fn set_global_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
     if let Err(error) = store::save_to(&path, &next) {
         unregister_shortcut(&app, &shortcut);
         if let Err(rollback) = register_shortcut(&app, &previous) {
-            set_hotkey_menu_text(&app, true);
+            set_hotkey_menu_text(&app, &previous, true);
             return Err(format!("{error}；恢复热键失败：{rollback}"));
         }
-        set_hotkey_menu_text(&app, true);
+        set_hotkey_menu_text(&app, &previous, true);
         return Err(error);
     }
     *draft = next;
-    set_hotkey_menu_text(&app, false);
+    set_hotkey_menu_text(&app, &shortcut, false);
     Ok(())
 }
 
@@ -230,7 +247,14 @@ fn begin_hotkey_capture(app: &AppHandle) {
 }
 
 fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> tauri::Result<()> {
-    let on = app.state::<AppState>().draft.lock().unwrap().autostart;
+    let state = app.state::<AppState>();
+    let (on, hotkey_label) = {
+        let draft = state.draft.lock().unwrap();
+        (
+            draft.autostart,
+            hotkey_set_menu_label(&draft.global_shortcut, hotkey_failed),
+        )
+    };
     let autostart = CheckMenuItem::with_id(
         app,
         "tray-autostart",
@@ -246,11 +270,7 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
     let hotkey_set = MenuItem::with_id(
         app,
         "tray-hotkey-set",
-        if hotkey_failed {
-            "设置召唤热键（注册失败，请重试）"
-        } else {
-            "设置召唤热键"
-        },
+        hotkey_label,
         true,
         None::<&str>,
     )?;
@@ -390,4 +410,34 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("运行草稿应用失败");
+}
+
+#[cfg(test)]
+mod hotkey_label_tests {
+    use super::*;
+
+    #[test]
+    fn empty_menu_is_plain_set_label() {
+        assert_eq!(hotkey_set_menu_label("", false), "设置召唤热键");
+    }
+
+    #[test]
+    fn set_menu_includes_readable_chord() {
+        assert_eq!(
+            hotkey_set_menu_label("CommandOrControl+Shift+D", false),
+            "设置召唤热键（Ctrl+Shift+D）"
+        );
+    }
+
+    #[test]
+    fn failed_menu_keeps_chinese_and_previous_chord() {
+        assert_eq!(
+            hotkey_set_menu_label("CommandOrControl+Shift+D", true),
+            "设置召唤热键（Ctrl+Shift+D）（注册失败，请重试）"
+        );
+        assert_eq!(
+            hotkey_set_menu_label("", true),
+            "设置召唤热键（注册失败，请重试）"
+        );
+    }
 }

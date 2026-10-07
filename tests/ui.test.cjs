@@ -130,6 +130,14 @@ test("界面只显示置顶图标，不再显示或访问快捷键提示", async
   assert.equal(ui.elements.get("error").hidden, true);
 });
 
+test("托盘设置项在已配置时带组合、清空时为纯中文文案且窗口无固定 hint", () => {
+  const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
+  assert.match(lib, /fn hotkey_set_menu_label/);
+  assert.match(lib, /设置召唤热键（\{display\}）/);
+  assert.match(lib, /"设置召唤热键"\.into\(\)/);
+  assert.doesNotMatch(readFileSync("src/index.html", "utf8"), /id="hint"|切换窗口/);
+});
+
 test("未设置召唤热键时不显示固定热键提示", async () => {
   const ui = openDraft();
   await settle();

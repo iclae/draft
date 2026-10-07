@@ -29,4 +29,4 @@ harness 名为 `draft-uia`。每条 feature 的 Preconditions 为开始条件；
 | [保存与恢复](save-persist.md) | 多行输入、250 毫秒延迟、偏好保留、重启读回 |
 | [隐藏窗口](hide-escape.md) | Escape、关闭按钮、未设置时旧热键不唤起、托盘恢复 |
 | [托盘退出](tray-quit.md) | 右键退出、进程结束、图标移除 |
-| [召唤热键](hotkey-summon.md) | 默认关闭、托盘捕获、按下切换、冲突失败、清除、重启保持 |
+| [召唤热键](hotkey-summon.md) | 默认关闭、托盘捕获、菜单显示当前组合、按下切换、冲突失败、清除、重启保持 |

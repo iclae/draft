@@ -132,8 +132,12 @@ function ConvertTo-SendKeys([string]$Shortcut) {
     if ($null -eq $main) { throw "Shortcut 缺少主键：$Shortcut" }
     $modifiers + $main
 }
+function ConvertTo-MenuShortcut([string]$Shortcut) {
+    if (-not $Shortcut) { return '' }
+    ((($Shortcut -replace 'CommandOrControl','Ctrl') -replace 'Command','Cmd') -replace 'Control','Ctrl')
+}
 function Find-HotkeySetItem($Menus) {
-    $found = @($Menus | Where-Object { $_.Current.Name -eq '设置召唤热键' -or $_.Current.Name -eq '设置召唤热键（注册失败，请重试）' })
+    $found = @($Menus | Where-Object { $_.Current.Name -like '设置召唤热键*' })
     if ($found.Count -ne 1) { throw '菜单缺少唯一「设置召唤热键」。' }
     $found[0]
 }
@@ -143,8 +147,7 @@ function Open-TrayMenu($App) {
     foreach ($name in @('显示','开机自启','清除召唤热键','退出')) {
         if (@($menus | Where-Object { $_.Current.Name -eq $name }).Count -ne 1) { throw "菜单缺少唯一「$name」，也可能自启恢复失败；记录失败提示。" }
     }
-    $hotkeySet = @($menus | Where-Object { $_.Current.Name -eq '设置召唤热键' -or $_.Current.Name -eq '设置召唤热键（注册失败，请重试）' })
-    if ($hotkeySet.Count -ne 1) { throw '菜单缺少唯一「设置召唤热键」，也可能热键注册失败；记录失败提示。' }
+    [void](Find-HotkeySetItem $menus)
     $menus
 }
 function Get-EditorText($App) {

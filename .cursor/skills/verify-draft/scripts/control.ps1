@@ -135,7 +135,15 @@ try {
                 'tray-show' { Tray-Show -Menu }
                 'tray-menu' {
                     $menus = @(Open-TrayMenu $app)
-                    if (@($menus | Where-Object { $_.Current.Name -eq '设置召唤热键' }).Count -ne 1) { throw '召唤热键菜单处于失败文案，不能当作正常菜单通过。' }
+                    $hotkeySet = Find-HotkeySetItem $menus
+                    if ($hotkeySet.Current.Name -match '注册失败') { throw '召唤热键菜单处于失败文案，不能当作正常菜单通过。' }
+                    $chord = [string](Read-Scratch).globalShortcut
+                    if (-not $chord) {
+                        if ($hotkeySet.Current.Name -ne '设置召唤热键') { throw '未设置热键时托盘项应为「设置召唤热键」。' }
+                    } else {
+                        $display = ConvertTo-MenuShortcut $chord
+                        if ($hotkeySet.Current.Name -ne "设置召唤热键（$display）") { throw "已设置热键时托盘项应为「设置召唤热键（$display）」。" }
+                    }
                     [void](Save-Evidence $runDir 'tray-menu-open')
                     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
                 }
@@ -204,6 +212,10 @@ try {
                     } '设置召唤热键后编辑区未聚焦。')
                     [System.Windows.Forms.SendKeys]::SendWait((ConvertTo-SendKeys $Shortcut))
                     [void](Wait-Until { [string](Read-Scratch).globalShortcut -eq $Shortcut } '捕获后 scratch.globalShortcut 未更新。')
+                    $menus = @(Open-TrayMenu $app)
+                    $display = ConvertTo-MenuShortcut $Shortcut
+                    if ((Find-HotkeySetItem $menus).Current.Name -ne "设置召唤热键（$display）") { throw "捕获后托盘项未显示「设置召唤热键（$display）」。" }
+                    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
                 }
                 'hotkey-press' {
                     $chord = [string](Read-Scratch).globalShortcut
@@ -241,15 +253,18 @@ try {
                     Start-Sleep -Milliseconds 800
                     if ([string](Read-Scratch).globalShortcut -ne $previous) { throw '冲突热键覆盖了原快捷键。' }
                     $menus = @(Open-TrayMenu $app)
-                    $failed = @($menus | Where-Object { $_.Current.Name -eq '设置召唤热键（注册失败，请重试）' })
+                    $failed = Find-HotkeySetItem $menus
                     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-                    if ($failed.Count -ne 1) { throw '冲突后未见中文失败托盘文案；若该组合在本机可注册，记未验证并改用占用组合。' }
+                    if ($failed.Current.Name -notmatch '注册失败') { throw '冲突后未见中文失败托盘文案；若该组合在本机可注册，记未验证并改用占用组合。' }
                 }
                 'hotkey-clear' {
                     $menus = @(Open-TrayMenu $app)
                     Write-Action 'input' '右键草稿托盘，左键点击清除召唤热键'
                     Click-Element ($menus | Where-Object { $_.Current.Name -eq '清除召唤热键' })
                     [void](Wait-Until { -not [string](Read-Scratch).globalShortcut } '清除后 globalShortcut 仍非空。')
+                    $menus = @(Open-TrayMenu $app)
+                    if ((Find-HotkeySetItem $menus).Current.Name -ne '设置召唤热键') { throw '清除后托盘项应为「设置召唤热键」。' }
+                    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
                 }
                 'legacy-hotkey' {
                     if ([DraftNative]::IsWindowVisible($app.handle)) { throw '先隐藏窗口再验证旧热键。' }
