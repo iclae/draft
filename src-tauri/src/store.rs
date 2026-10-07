@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -38,9 +39,29 @@ pub fn file_path(app_data_dir: PathBuf) -> PathBuf {
 }
 
 pub fn load_from(path: &Path) -> DraftState {
-    match fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-        Err(_) => DraftState::default(),
+    let Ok(raw) = fs::read_to_string(path) else {
+        return DraftState::default();
+    };
+    match serde_json::from_str(&raw) {
+        Ok(state) => state,
+        Err(error) => {
+            // 保留损坏文件，否则下一次保存会覆盖用户的草稿。
+            let millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let mut name = path.as_os_str().to_owned();
+            name.push(format!(".corrupt-{millis}"));
+            let backup = PathBuf::from(name);
+            match fs::rename(path, &backup) {
+                Ok(()) => eprintln!(
+                    "草稿文件解析失败（{error}），已备份到 {}，本次使用空草稿。",
+                    backup.display()
+                ),
+                Err(e) => eprintln!("草稿文件解析失败（{error}），备份失败：{e}"),
+            }
+            DraftState::default()
+        }
     }
 }
 
@@ -49,7 +70,14 @@ pub fn save_to(path: &Path, state: &DraftState) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| format!("创建草稿目录失败：{e}"))?;
     }
     let json = serde_json::to_string_pretty(state).map_err(|e| format!("生成草稿数据失败：{e}"))?;
-    fs::write(path, json).map_err(|e| format!("写入草稿文件失败：{e}"))
+    let mut tmp_name = path.as_os_str().to_owned();
+    tmp_name.push(".tmp");
+    let tmp = PathBuf::from(tmp_name);
+    fs::write(&tmp, json).map_err(|e| format!("写入草稿文件失败：{e}"))?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("替换草稿文件失败：{e}")
+    })
 }
 
 #[cfg(test)]
@@ -95,6 +123,64 @@ mod tests {
         assert_eq!(loaded.global_shortcut, "");
         assert_eq!(loaded.text, "hello\nworld");
         assert!(!loaded.always_on_top);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "draft-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn corrupt_file_is_preserved_and_default_returned() {
+        let dir = unique_dir("corrupt");
+        let path = dir.join("scratch.json");
+        let original = "{\"text\":\"重要草稿\", broken";
+        fs::write(&path, original).unwrap();
+
+        let loaded = load_from(&path);
+        assert_eq!(loaded.text, "");
+        assert!(loaded.always_on_top);
+
+        assert!(!path.exists());
+        let backups: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert!(backups[0].starts_with("scratch.json.corrupt-"));
+        assert_eq!(
+            fs::read(dir.join(&backups[0])).unwrap(),
+            original.as_bytes()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_leaves_no_temp_file_and_roundtrips() {
+        let dir = unique_dir("atomic");
+        let path = dir.join("scratch.json");
+        fs::write(&path, "旧内容").unwrap();
+
+        let state = DraftState {
+            text: "新草稿".into(),
+            ..DraftState::default()
+        };
+        save_to(&path, &state).unwrap();
+
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, vec!["scratch.json".to_string()]);
+        assert_eq!(load_from(&path).text, "新草稿");
 
         let _ = fs::remove_dir_all(&dir);
     }
