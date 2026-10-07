@@ -128,8 +128,8 @@ async function archiveDraft() {
     await invoke("archive_draft", { text });
     if (editor.value === text) editor.value = "";
     showError("");
-  } catch {
-    showError("归档失败，草稿已保留。请重试。");
+  } catch (error) {
+    showError(`归档失败，草稿已保留。${error}`);
   }
 }
 

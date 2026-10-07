@@ -36,7 +36,7 @@ function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, fa
         }
         if (command === "set_always_on_top" && failPin) throw new Error("系统错误");
         if (command === "set_summon_hotkey" && failHotkey) throw new Error("占用");
-        if (command === "archive_draft" && failArchive) throw new Error("磁盘已满");
+        if (command === "archive_draft" && failArchive) throw "归档文件夹不可用：D:\\Notes";
       } },
       event: { listen(name, handler) { listeners[name] = handler; } },
     } },
@@ -223,7 +223,7 @@ test("归档失败时保留文字并显示中文错误", async () => {
   await ui.listeners["archive-request"]();
   assert.equal(editor.value, "已有草稿");
   assert.equal(ui.elements.get("error").hidden, false);
-  assert.equal(ui.elements.get("error").textContent, "归档失败，草稿已保留。请重试。");
+  assert.equal(ui.elements.get("error").textContent, "归档失败，草稿已保留。归档文件夹不可用：D:\\Notes");
 });
 
 test("仅空白的草稿不归档、不清空，待保存照常执行", async () => {

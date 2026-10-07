@@ -17,6 +17,9 @@ pub struct DraftState {
     pub autostart: bool,
     #[serde(default)]
     pub global_shortcut: String,
+    /// 空字符串表示使用默认归档目录。
+    #[serde(default)]
+    pub archive_dir: String,
 }
 
 fn default_always_on_top() -> bool {
@@ -30,6 +33,7 @@ impl Default for DraftState {
             always_on_top: config::ALWAYS_ON_TOP_DEFAULT,
             autostart: false,
             global_shortcut: String::new(),
+            archive_dir: String::new(),
         }
     }
 }
@@ -104,6 +108,7 @@ mod tests {
                 always_on_top: false,
                 autostart: true,
                 global_shortcut: "CommandOrControl+Shift+D".into(),
+                archive_dir: "D:\\Notes".into(),
             },
         )
         .unwrap();
@@ -113,6 +118,7 @@ mod tests {
         assert!(!loaded.always_on_top);
         assert!(loaded.autostart);
         assert_eq!(loaded.global_shortcut, "CommandOrControl+Shift+D");
+        assert_eq!(loaded.archive_dir, "D:\\Notes");
 
         let mut disabled = loaded;
         disabled.autostart = false;
@@ -227,5 +233,14 @@ mod tests {
         assert_eq!(draft.text, "已有草稿");
         assert!(draft.autostart);
         assert_eq!(draft.global_shortcut, "");
+    }
+
+    #[test]
+    fn legacy_draft_defaults_archive_dir_to_default() {
+        let draft: DraftState =
+            serde_json::from_str(r#"{"text":"已有草稿","alwaysOnTop":false,"autostart":true,"globalShortcut":"Ctrl+D"}"#)
+                .unwrap();
+        assert_eq!(draft.archive_dir, "");
+        assert_eq!(draft.global_shortcut, "Ctrl+D");
     }
 }
