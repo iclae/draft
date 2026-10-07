@@ -3,11 +3,12 @@ const { readFileSync } = require("node:fs");
 const { test } = require("node:test");
 const vm = require("node:vm");
 
-function openDraft({ alwaysOnTop = true, failPin = false } = {}) {
+function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false } = {}) {
   const elements = new Map();
   const calls = [];
   const timers = [];
   const events = {};
+  const listeners = {};
   const document = {
     getElementById(id) {
       if (!elements.has(id)) {
@@ -33,13 +34,14 @@ function openDraft({ alwaysOnTop = true, failPin = false } = {}) {
           return { text: "已有草稿", alwaysOnTop };
         }
         if (command === "set_always_on_top" && failPin) throw new Error("系统错误");
+        if (command === "set_summon_hotkey" && failHotkey) throw new Error("占用");
       } },
-      event: { listen() {} },
+      event: { listen(name, handler) { listeners[name] = handler; } },
     } },
     clearTimeout() {},
     setTimeout(callback) { timers.push(callback); },
   });
-  return { elements, calls, timers, events };
+  return { elements, calls, timers, events, listeners };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -125,4 +127,70 @@ test("界面只显示置顶图标，不再显示或访问快捷键提示", async
   const ui = openDraft();
   await settle();
   assert.equal(ui.elements.has("hint"), false);
+  assert.equal(ui.elements.get("error").hidden, true);
+});
+
+test("托盘设置项在已配置时带组合、清空时为纯中文文案且窗口无固定 hint", () => {
+  const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
+  assert.match(lib, /fn hotkey_set_menu_label/);
+  assert.match(lib, /设置召唤热键（\{display\}）/);
+  assert.match(lib, /"设置召唤热键"\.into\(\)/);
+  assert.doesNotMatch(readFileSync("src/index.html", "utf8"), /id="hint"|切换窗口/);
+});
+
+test("未设置召唤热键时不显示固定热键提示", async () => {
+  const ui = openDraft();
+  await settle();
+  assert.equal(ui.elements.has("hint"), false);
+  assert.equal(ui.elements.get("error").hidden, true);
+  assert.doesNotMatch(readFileSync("src/main.js", "utf8"), /CommandOrControl\+Shift\+Space/);
+});
+
+test("托盘开始捕获后按下组合键并提交召唤热键", async () => {
+  const ui = openDraft();
+  await settle();
+  ui.listeners["hotkey-capture"]();
+  assert.equal(ui.elements.get("error").hidden, false);
+  assert.match(ui.elements.get("error").textContent, /请按下召唤热键/);
+  const prevented = [];
+  ui.events.keydown({
+    key: "d",
+    code: "KeyD",
+    ctrlKey: true,
+    shiftKey: true,
+    metaKey: false,
+    altKey: false,
+    preventDefault() { prevented.push(true); },
+  });
+  await settle();
+  assert.equal(prevented.length, 1);
+  assert.equal(ui.calls.at(-1).command, "set_summon_hotkey");
+  assert.equal(ui.calls.at(-1).args.shortcut, "CommandOrControl+Shift+D");
+  assert.equal(ui.elements.get("error").hidden, true);
+});
+
+test("热键注册失败显示中文错误，捕获中 Escape 取消而不隐藏", async () => {
+  const ui = openDraft({ failHotkey: true });
+  await settle();
+  ui.listeners["hotkey-capture"]();
+  ui.events.keydown({
+    key: "d",
+    code: "KeyD",
+    ctrlKey: true,
+    shiftKey: true,
+    metaKey: false,
+    altKey: false,
+    preventDefault() {},
+  });
+  await settle();
+  assert.equal(ui.elements.get("error").hidden, false);
+  assert.match(ui.elements.get("error").textContent, /热键注册失败/);
+  assert.equal(ui.calls.at(-1).command, "set_summon_hotkey");
+
+  const uiCancel = openDraft();
+  await settle();
+  uiCancel.listeners["hotkey-capture"]();
+  uiCancel.events.keydown({ key: "Escape", preventDefault() {} });
+  assert.equal(uiCancel.elements.get("error").hidden, true);
+  assert.notEqual(uiCancel.calls.at(-1)?.command, "hide_window");
 });

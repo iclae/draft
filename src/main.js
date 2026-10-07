@@ -6,6 +6,7 @@ const alwaysOnTop = document.getElementById("alwaysOnTop");
 const error = document.getElementById("error");
 
 let saveTimer = null;
+let capturingHotkey = false;
 
 function showError(message) {
   error.textContent = message;
@@ -33,6 +34,38 @@ function updatePin(on) {
   const label = on ? "取消置顶" : "置顶";
   alwaysOnTop.title = label;
   alwaysOnTop.setAttribute("aria-label", label);
+}
+
+function keyFromEvent(event) {
+  const code = event.code || "";
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+  const named = {
+    Space: "Space",
+    Enter: "Enter",
+    Tab: "Tab",
+    Backspace: "Backspace",
+    Delete: "Delete",
+    ArrowUp: "Up",
+    ArrowDown: "Down",
+    ArrowLeft: "Left",
+    ArrowRight: "Right",
+  };
+  if (named[code]) return named[code];
+  return "";
+}
+
+function chordFromEvent(event) {
+  const key = keyFromEvent(event);
+  if (!key) return "";
+  const parts = [];
+  if (event.ctrlKey || event.metaKey) parts.push("CommandOrControl");
+  if (event.altKey) parts.push("Alt");
+  if (event.shiftKey) parts.push("Shift");
+  parts.push(key);
+  if (parts.length === 1 && !/^F([1-9]|1[0-9]|2[0-4])$/.test(key)) return "";
+  return parts.join("+");
 }
 
 async function init() {
@@ -65,11 +98,33 @@ alwaysOnTop.addEventListener("click", async () => {
 editor.addEventListener("input", scheduleSave);
 
 document.addEventListener("keydown", (event) => {
+  if (capturingHotkey) {
+    event.preventDefault();
+    if (event.key === "Escape") {
+      capturingHotkey = false;
+      showError("");
+      return;
+    }
+    const shortcut = chordFromEvent(event);
+    if (!shortcut) return;
+    capturingHotkey = false;
+    invoke("set_summon_hotkey", { shortcut })
+      .then(() => showError(""))
+      .catch(() => {
+        showError("热键注册失败，可能已被占用。请重试。");
+      });
+    return;
+  }
   if (event.key === "Escape") {
     invoke("hide_window");
   }
 });
 
 listen("focus-editor", focusEditor);
+listen("hotkey-capture", () => {
+  capturingHotkey = true;
+  showError("请按下召唤热键，按 Escape 取消。");
+  focusEditor();
+});
 
 init();

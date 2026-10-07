@@ -18,7 +18,7 @@ Escape 或原生关闭按钮会隐藏草稿而不退出进程；旧 Ctrl+Shift+�
 
 Preconditions: baseline 与 doctor 通过，窗口可见。旧热键条目额外要求本 run PowerShell 拥有可验证的原生控制台窗口句柄，否则明确记录未验证。
 
-- **Escape 隐藏。** `& $h -Action drive -RunId $r -Step hide-escape`。after visible=false，本 run app PID 仍存活；对照 before/after scratch 三字段不变。
+- **Escape 隐藏。** `& $h -Action drive -RunId $r -Step hide-escape`。after visible=false，本 run app PID 仍存活；对照 before/after scratch 的 text/alwaysOnTop/autostart/globalShortcut 不变。
 - **旧热键不唤起。** `& $h -Action drive -RunId $r -Step legacy-hotkey`。在已核对的本 run 控制台前台发送 Ctrl+Shift+空格，窗口继续隐藏；没有控制台句柄则失败并记未验证，不能向用户其他窗口发键。
 - **左键恢复。** `& $h -Action drive -RunId $r -Step tray-left`。窗口恢复，编辑区聚焦，内容保留。
 - **关闭按钮隐藏。** `& $h -Action drive -RunId $r -Step hide-close`。点击真实原生关闭控件，after visible=false 且相同 app PID 存活。

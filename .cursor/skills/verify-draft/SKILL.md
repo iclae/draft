@@ -56,11 +56,14 @@ launch 和每次 drive 都检查外部 draft/tauri 实例；发现我们未启�
 & $h -Action drive -RunId $r -Step tray-show
 & $h -Action drive -RunId $r -Step restart
 & $h -Action drive -RunId $r -Step tray-quit
+& $h -Action drive -RunId $r -Step hotkey-set -Shortcut "CommandOrControl+Shift+D"
+& $h -Action drive -RunId $r -Step hotkey-press
+& $h -Action drive -RunId $r -Step hotkey-clear
 ```
 
 先确认窗口名与本 run PID，再从窗口 UIA 树优先匹配 `alwaysOnTop` / `editor`；WebView2 未暴露 HTML id 时匹配无障碍名称「置顶」「取消置顶」「草稿内容」。匹配必须唯一、可见且启用。使用 UIA 边界中心点击，不写固定屏幕坐标；保存通过编辑器聚焦、Ctrl+A、剪贴板粘贴触发真实输入并恢复原剪贴板。没有内部 setter、文件注入或测试端点。
 
-托盘按 Explorer 中唯一「草稿」tooltip 匹配，必要时展开中英文「显示隐藏的图标」按钮；左右键均为真实鼠标事件。右键菜单项必须属于本 run app PID，名称为「显示」「开机自启」「退出」。未暴露名称、同名不唯一或焦点受阻则记录失败，不能猜坐标或改用应用内部 show/hide API。
+托盘按 Explorer 中唯一「草稿」tooltip 匹配，必要时展开中英文「显示隐藏的图标」按钮；左右键均为真实鼠标事件。右键菜单项必须属于本 run app PID，名称为「显示」「开机自启」「设置召唤热键」（已设置时带当前组合，如「设置召唤热键（Ctrl+Shift+D）」）「清除召唤热键」「退出」。未暴露名称、同名不唯一或焦点受阻则记录失败，不能猜坐标或改用应用内部 show/hide API。
 
 置顶视觉标准：`aria-pressed=true` → 竖实心钉 `pin-fill`、正常文字色；false → 斜实心钉 `pin-angle-fill`、淡色；按钮 `border: 0`。每次 `pin-toggle` 验证无障碍名称、原生 `WS_EX_TOPMOST` 和 `scratch.json.alwaysOnTop` 同步，截图检查形状、颜色与边框。连续执行两次覆盖开启/关闭。UIA 不保证暴露原始 HTML `aria-pressed`，有 TogglePattern 才记录 toggle；缺失时报告「原始 aria-pressed 未直接读取」，不能把名称或 JSON 冒充 DOM 属性证明。源代码映射可读 `src/index.html`、`src/main.js` 和 `src/styles.css`，配合 `npm test`，但不替代截图观察。
 
@@ -105,7 +108,7 @@ powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\.
 
 顺序执行并检查每条退出码，任一步失败仍执行末尾 cleanup。交互 Windows PowerShell 默认 STA；从其他宿主调用必须用上述 `powershell.exe -STA`。
 
-`control.ps1` 支持 launch / doctor / drive / evidence / cleanup；drive 支持 `tray-left`、`tray-menu`、`tray-show`、`minimize`、`pin-toggle`、`save-text`、`restart`、`hide-escape`、`hide-close`、`legacy-hotkey`、`tray-quit`。语法检查入口为 `scripts/check-syntax.ps1`：
+`control.ps1` 支持 launch / doctor / drive / evidence / cleanup；drive 支持 `tray-left`、`tray-menu`、`tray-show`、`minimize`、`pin-toggle`、`save-text`、`restart`、`hide-escape`、`hide-close`、`legacy-hotkey`、`hotkey-set`、`hotkey-press`、`hotkey-conflict`、`hotkey-clear`、`tray-quit`。语法检查入口为 `scripts/check-syntax.ps1`：
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\.cursor\skills\verify-draft\scripts\check-syntax.ps1

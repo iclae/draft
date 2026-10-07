@@ -6,7 +6,7 @@
 
 - `pin-on`：置顶名称为「取消置顶」，竖实心钉 pin-fill、正常色、高亮。
 - `pin-off`：普通窗口名称为「置顶」，斜实心钉 pin-angle-fill、淡色。
-- `pin-persist`：原生窗口置顶状态与 scratch.alwaysOnTop 一致，text/autostart 保留。
+- `pin-persist`：原生窗口置顶状态与 scratch.alwaysOnTop 一致，text/autostart/globalShortcut 保留。
 - `pin-layout`：按钮 border:0，无边框，不覆盖多行编辑内容。
 
 ## How to get to it (user POV)
@@ -18,7 +18,7 @@
 Preconditions: baseline 与 doctor 通过；窗口可见。若隐藏，先执行 `& $h -Action drive -RunId $r -Step tray-left`。
 
 - **写入多行文字检查布局。** `& $h -Action drive -RunId $r -Step save-text`。截图可见两行中文，右下角图钉位于文字区外。
-- **切换一次。** `& $h -Action drive -RunId $r -Step pin-toggle`。根据 before 名称确定目标，日志记录 from/to，after 无障碍名称、原生 topmost、scratch.alwaysOnTop 同步；text/autostart 未变。
+- **切换一次。** `& $h -Action drive -RunId $r -Step pin-toggle`。根据 before 名称确定目标，日志记录 from/to，after 无障碍名称、原生 topmost、scratch.alwaysOnTop 同步；text/autostart/globalShortcut 未变。
 - **反向切换。** 再运行 `& $h -Action drive -RunId $r -Step pin-toggle`。回到原状态；两次截图共同证明 pin-on 和 pin-off。分别核对竖/斜实心、正常/淡色、高亮及无边框。
 - **恢复偏好。** `& $h -Action drive -RunId $r -Step restart`。通过托盘退出后启动新 session，文字与原生置顶、名称恢复；原始备份不被替换。
 - **证明。** `& $h -Action evidence -RunId $r -Label pin-toggle-proof`。对照每次 before/after 与原始 scratch，记录视觉检查结论。
