@@ -25,5 +25,6 @@ panic = "abort"
 strip = true
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-global-shortcut = "2.4.0"
 # 固定使用 auto-launch 0.5 的版本，避免引入 macOS 13+ 的 SMAppService 依赖。
 tauri-plugin-autostart = "=2.5.1"

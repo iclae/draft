@@ -107,12 +107,44 @@ function Get-AppMenus($App) {
         (New-Object System.Windows.Automation.PropertyCondition -ArgumentList @([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)))
     @([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition) | Where-Object { -not $_.Current.IsOffscreen })
 }
+function ConvertTo-SendKeys([string]$Shortcut) {
+    if (-not $Shortcut) { throw '需要 Shortcut。' }
+    $modifiers = ''
+    $main = $null
+    foreach ($part in @($Shortcut -split '\+')) {
+        switch -Regex ($part) {
+            '^(CommandOrControl|Control|Ctrl)$' { $modifiers += '^' }
+            '^(Command|Cmd|Super|Meta|Win)$' { $modifiers += '^' }
+            '^Alt$' { $modifiers += '%' }
+            '^Shift$' { $modifiers += '+' }
+            '^Space$' { $main = ' ' }
+            '^Esc(ape)?$' { $main = '{ESC}' }
+            '^Tab$' { $main = '{TAB}' }
+            '^Enter$' { $main = '{ENTER}' }
+            '^Delete$' { $main = '{DEL}' }
+            '^Backspace$' { $main = '{BACKSPACE}' }
+            '^(Up|Down|Left|Right)$' { $main = "{$part}" }
+            '^F\d{1,2}$' { $main = "{$part}" }
+            '^[A-Za-z0-9]$' { $main = $part.ToLower() }
+            default { throw "无法把 $Shortcut 转为 SendKeys。" }
+        }
+    }
+    if ($null -eq $main) { throw "Shortcut 缺少主键：$Shortcut" }
+    $modifiers + $main
+}
+function Find-HotkeySetItem($Menus) {
+    $found = @($Menus | Where-Object { $_.Current.Name -eq '设置召唤热键' -or $_.Current.Name -eq '设置召唤热键（注册失败，请重试）' })
+    if ($found.Count -ne 1) { throw '菜单缺少唯一「设置召唤热键」。' }
+    $found[0]
+}
 function Open-TrayMenu($App) {
     Click-Element (Get-TrayIcon) -Right
     $menus = @(Wait-Until { $found = @(Get-AppMenus $App); if ($found.Count) { $found } } '托盘右键菜单未出现。')
-    foreach ($name in @('显示','开机自启','退出')) {
+    foreach ($name in @('显示','开机自启','清除召唤热键','退出')) {
         if (@($menus | Where-Object { $_.Current.Name -eq $name }).Count -ne 1) { throw "菜单缺少唯一「$name」，也可能自启恢复失败；记录失败提示。" }
     }
+    $hotkeySet = @($menus | Where-Object { $_.Current.Name -eq '设置召唤热键' -or $_.Current.Name -eq '设置召唤热键（注册失败，请重试）' })
+    if ($hotkeySet.Count -ne 1) { throw '菜单缺少唯一「设置召唤热键」，也可能热键注册失败；记录失败提示。' }
     $menus
 }
 function Get-EditorText($App) {
@@ -123,12 +155,13 @@ function Get-EditorText($App) {
     throw '编辑器未暴露 ValuePattern/TextPattern，无法证明文字恢复。'
 }
 function Read-Scratch {
-    if (-not (Test-Path $script:Scratch)) { return [pscustomobject]@{ text = ''; alwaysOnTop = $true; autostart = $false } }
+    if (-not (Test-Path $script:Scratch)) { return [pscustomobject]@{ text = ''; alwaysOnTop = $true; autostart = $false; globalShortcut = '' } }
     $state = Read-Json $script:Scratch
     # 与 store.rs 的旧文件默认值保持一致；损坏的 JSON 仍作为失败证据报告。
     if (-not $state.PSObject.Properties['autostart']) { $state | Add-Member -NotePropertyName autostart -NotePropertyValue $false }
     if (-not $state.PSObject.Properties['alwaysOnTop']) { $state | Add-Member -NotePropertyName alwaysOnTop -NotePropertyValue $true }
     if (-not $state.PSObject.Properties['text']) { $state | Add-Member -NotePropertyName text -NotePropertyValue '' }
+    if (-not $state.PSObject.Properties['globalShortcut']) { $state | Add-Member -NotePropertyName globalShortcut -NotePropertyValue '' }
     $state
 }
 function Assert-Pin($App, [bool]$Expected) {

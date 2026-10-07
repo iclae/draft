@@ -14,6 +14,8 @@ pub struct DraftState {
     pub always_on_top: bool,
     #[serde(default)]
     pub autostart: bool,
+    #[serde(default)]
+    pub global_shortcut: String,
 }
 
 fn default_always_on_top() -> bool {
@@ -26,6 +28,7 @@ impl Default for DraftState {
             text: String::new(),
             always_on_top: config::ALWAYS_ON_TOP_DEFAULT,
             autostart: false,
+            global_shortcut: String::new(),
         }
     }
 }
@@ -64,6 +67,7 @@ mod tests {
         assert_eq!(missing.text, "");
         assert!(missing.always_on_top);
         assert!(!missing.autostart);
+        assert_eq!(missing.global_shortcut, "");
 
         save_to(
             &path,
@@ -71,6 +75,7 @@ mod tests {
                 text: "hello\nworld".into(),
                 always_on_top: false,
                 autostart: true,
+                global_shortcut: "CommandOrControl+Shift+D".into(),
             },
         )
         .unwrap();
@@ -79,12 +84,15 @@ mod tests {
         assert_eq!(loaded.text, "hello\nworld");
         assert!(!loaded.always_on_top);
         assert!(loaded.autostart);
+        assert_eq!(loaded.global_shortcut, "CommandOrControl+Shift+D");
 
         let mut disabled = loaded;
         disabled.autostart = false;
+        disabled.global_shortcut = String::new();
         save_to(&path, &disabled).unwrap();
         let loaded = load_from(&path);
         assert!(!loaded.autostart);
+        assert_eq!(loaded.global_shortcut, "");
         assert_eq!(loaded.text, "hello\nworld");
         assert!(!loaded.always_on_top);
 
@@ -98,5 +106,40 @@ mod tests {
         assert_eq!(draft.text, "已有草稿");
         assert!(!draft.always_on_top);
         assert!(!draft.autostart);
+        assert_eq!(draft.global_shortcut, "");
+    }
+
+    #[test]
+    fn empty_and_nonempty_shortcut_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("draft-hotkey-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("scratch.json");
+        let _ = fs::remove_file(&path);
+
+        let empty = DraftState::default();
+        save_to(&path, &empty).unwrap();
+        let loaded = load_from(&path);
+        assert_eq!(loaded.global_shortcut, "");
+
+        let mut with_chord = loaded;
+        with_chord.global_shortcut = "CommandOrControl+Alt+D".into();
+        save_to(&path, &with_chord).unwrap();
+        assert_eq!(load_from(&path).global_shortcut, "CommandOrControl+Alt+D");
+
+        with_chord.global_shortcut.clear();
+        save_to(&path, &with_chord).unwrap();
+        assert_eq!(load_from(&path).global_shortcut, "");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_draft_defaults_shortcut_to_disabled() {
+        let draft: DraftState =
+            serde_json::from_str(r#"{"text":"已有草稿","alwaysOnTop":false,"autostart":true}"#)
+                .unwrap();
+        assert_eq!(draft.text, "已有草稿");
+        assert!(draft.autostart);
+        assert_eq!(draft.global_shortcut, "");
     }
 }

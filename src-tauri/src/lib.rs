@@ -5,16 +5,18 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{
-    menu::{CheckMenuItem, MenuBuilder},
+    menu::{CheckMenuItem, MenuBuilder, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use store::DraftState;
 
 struct AppState {
     draft: Mutex<DraftState>,
+    hotkey_set_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
 fn store_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -31,6 +33,19 @@ fn persist(app: &AppHandle) -> Result<(), String> {
     store::save_to(&store_path(app)?, &draft)
 }
 
+fn toggle_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let visible = window.is_visible().unwrap_or(false);
+    let focused = window.is_focused().unwrap_or(false);
+    if visible && focused {
+        let _ = window.hide();
+        return;
+    }
+    show_window(app);
+}
+
 fn show_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -39,6 +54,79 @@ fn show_window(app: &AppHandle) {
     let _ = window.show();
     let _ = window.set_focus();
     let _ = window.emit("focus-editor", ());
+}
+
+fn set_hotkey_menu_text(app: &AppHandle, failed: bool) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(guard) = state.hotkey_set_item.lock() else {
+        return;
+    };
+    let Some(item) = guard.as_ref() else {
+        return;
+    };
+    let text = if failed {
+        "设置召唤热键（注册失败，请重试）"
+    } else {
+        "设置召唤热键"
+    };
+    let _ = item.set_text(text);
+}
+
+fn register_shortcut(app: &AppHandle, chord: &str) -> Result<(), String> {
+    if chord.is_empty() {
+        return Ok(());
+    }
+    app.global_shortcut().register(chord).map_err(|error| {
+        eprintln!("注册全局热键 \"{chord}\" 失败：{error}");
+        "热键注册失败，可能已被占用。请重试。".to_string()
+    })
+}
+
+fn unregister_shortcut(app: &AppHandle, chord: &str) {
+    if chord.is_empty() {
+        return;
+    }
+    if let Err(error) = app.global_shortcut().unregister(chord) {
+        eprintln!("取消全局热键 \"{chord}\" 失败：{error}");
+    }
+}
+
+fn set_global_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    let shortcut = shortcut.trim().to_string();
+    let state = app.state::<AppState>();
+    let mut draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
+    let previous = draft.global_shortcut.clone();
+    if shortcut == previous {
+        if !shortcut.is_empty() {
+            register_shortcut(&app, &shortcut)?;
+        }
+        set_hotkey_menu_text(&app, false);
+        return Ok(());
+    }
+
+    register_shortcut(&app, &shortcut).map_err(|error| {
+        set_hotkey_menu_text(&app, true);
+        error
+    })?;
+    unregister_shortcut(&app, &previous);
+
+    let path = store_path(&app)?;
+    let mut next = draft.clone();
+    next.global_shortcut = shortcut.clone();
+    if let Err(error) = store::save_to(&path, &next) {
+        unregister_shortcut(&app, &shortcut);
+        if let Err(rollback) = register_shortcut(&app, &previous) {
+            set_hotkey_menu_text(&app, true);
+            return Err(format!("{error}；恢复热键失败：{rollback}"));
+        }
+        set_hotkey_menu_text(&app, true);
+        return Err(error);
+    }
+    *draft = next;
+    set_hotkey_menu_text(&app, false);
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -131,7 +219,17 @@ fn hide_window(app: AppHandle) {
     }
 }
 
-fn build_tray(app: &tauri::App, autostart_failed: bool) -> tauri::Result<()> {
+#[tauri::command]
+fn set_summon_hotkey(app: AppHandle, shortcut: String) -> Result<(), String> {
+    set_global_shortcut(app, shortcut)
+}
+
+fn begin_hotkey_capture(app: &AppHandle) {
+    show_window(app);
+    let _ = app.emit("hotkey-capture", ());
+}
+
+fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> tauri::Result<()> {
     let on = app.state::<AppState>().draft.lock().unwrap().autostart;
     let autostart = CheckMenuItem::with_id(
         app,
@@ -145,12 +243,26 @@ fn build_tray(app: &tauri::App, autostart_failed: bool) -> tauri::Result<()> {
         on,
         None::<&str>,
     )?;
+    let hotkey_set = MenuItem::with_id(
+        app,
+        "tray-hotkey-set",
+        if hotkey_failed {
+            "设置召唤热键（注册失败，请重试）"
+        } else {
+            "设置召唤热键"
+        },
+        true,
+        None::<&str>,
+    )?;
     let menu = MenuBuilder::new(app)
         .text("tray-show", "显示")
         .item(&autostart)
+        .item(&hotkey_set)
+        .text("tray-hotkey-clear", "清除召唤热键")
         .separator()
         .text("tray-quit", "退出")
         .build()?;
+    *app.state::<AppState>().hotkey_set_item.lock().unwrap() = Some(hotkey_set.clone());
     let icon = app
         .default_window_icon()
         .cloned()
@@ -174,6 +286,12 @@ fn build_tray(app: &tauri::App, autostart_failed: bool) -> tauri::Result<()> {
                         let _ = autostart.set_text("开机自启（设置失败，请重试）");
                         eprintln!("开机自启设置失败：{error}");
                     }
+                }
+            }
+            "tray-hotkey-set" => begin_hotkey_capture(app),
+            "tray-hotkey-clear" => {
+                if let Err(error) = set_global_shortcut(app.clone(), String::new()) {
+                    eprintln!("清除召唤热键失败：{error}");
                 }
             }
             "tray-quit" => app.exit(0),
@@ -201,6 +319,15 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        toggle_window(app);
+                    }
+                })
+                .build(),
+        )
         .setup(|app| {
             let path = store_path(app.handle())
                 .unwrap_or_else(|_| std::path::PathBuf::from("scratch.json"));
@@ -208,6 +335,10 @@ pub fn run() {
             let autostart_error = apply_autostart(app.handle(), draft.autostart).err();
             if let Some(error) = &autostart_error {
                 eprintln!("恢复开机自启设置失败：{error}");
+            }
+            let hotkey_error = register_shortcut(app.handle(), &draft.global_shortcut).err();
+            if let Some(error) = &hotkey_error {
+                eprintln!("启动时注册召唤热键失败：{error}");
             }
 
             if let Some(window) = app.get_webview_window("main") {
@@ -218,8 +349,9 @@ pub fn run() {
 
             app.manage(AppState {
                 draft: Mutex::new(draft),
+                hotkey_set_item: Mutex::new(None),
             });
-            build_tray(app, autostart_error.is_some())?;
+            build_tray(app, autostart_error.is_some(), hotkey_error.is_some())?;
 
             if std::env::var("DRAFT_SMOKE").ok().as_deref() == Some("1") {
                 let handle = app.handle().clone();
@@ -253,7 +385,8 @@ pub fn run() {
             load_draft,
             save_text,
             set_always_on_top,
-            hide_window
+            hide_window,
+            set_summon_hotkey
         ])
         .run(tauri::generate_context!())
         .expect("运行草稿应用失败");

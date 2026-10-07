@@ -2,8 +2,9 @@
 param(
     [Parameter(Mandatory)][ValidateSet('launch','doctor','drive','evidence','cleanup')][string]$Action,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$')][string]$RunId,
-    [ValidateSet('pin-toggle','tray-left','tray-menu','tray-show','minimize','save-text','restart','hide-escape','hide-close','legacy-hotkey','tray-quit')][string]$Step,
+    [ValidateSet('pin-toggle','tray-left','tray-menu','tray-show','minimize','save-text','restart','hide-escape','hide-close','legacy-hotkey','hotkey-set','hotkey-press','hotkey-conflict','hotkey-clear','tray-quit')][string]$Step,
     [string]$Text = "草稿回归第一行`r`n第二行：中文保存与置顶",
+    [string]$Shortcut = 'CommandOrControl+Shift+D',
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Label = 'evidence',
     [switch]$RestoreScratch
 )
@@ -49,9 +50,12 @@ function Doctor([switch]$AllowExited) {
     if ($LASTEXITCODE -ne 0 -or $revision -ne $manifest.revision -or $manifest.repo -ne $script:Repo) { throw '仓库路径或 HEAD 与 launch 不一致。' }
     if ((& git -C $script:Repo status --porcelain -- src src-tauri package.json package-lock.json)) { throw '产品源码或依赖文件有未提交变化，无法证明当前构建版本。' }
     $app = Get-App $runDir -AllowExited:$AllowExited
+    $scratch = if (Test-Path $script:Scratch) { Read-Scratch } else { $null }
+    $chord = if ($scratch) { [string]$scratch.globalShortcut } else { '' }
     $status = @{ revision = $revision; repo = $script:Repo; scratch = $script:Scratch
         app = if ($app) { Get-Identity $app.process } else { $null }
-        visible = if ($app) { [DraftNative]::IsWindowVisible($app.handle) } else { $false } }
+        visible = if ($app) { [DraftNative]::IsWindowVisible($app.handle) } else { $false }
+        globalShortcut = $chord; summonRegistered = [bool]$chord }
     Write-Json (Join-Path $runDir 'doctor.json') $status
     $status
 }
@@ -125,12 +129,13 @@ try {
                     Click-Element $button
                     [void](Wait-Until { Assert-Pin $app $expected } '置顶名称、原生 topmost 或 scratch.json 未同步。')
                     $after = Read-Scratch
-                    if ($after.text -ne $state.text -or $after.autostart -ne $state.autostart) { throw '置顶切换破坏了文字或自启偏好。' }
+                    if ($after.text -ne $state.text -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut) { throw '置顶切换破坏了文字、自启或热键偏好。' }
                 }
                 'tray-left' { Tray-Show }
                 'tray-show' { Tray-Show -Menu }
                 'tray-menu' {
-                    [void](Open-TrayMenu $app)
+                    $menus = @(Open-TrayMenu $app)
+                    if (@($menus | Where-Object { $_.Current.Name -eq '设置召唤热键' }).Count -ne 1) { throw '召唤热键菜单处于失败文案，不能当作正常菜单通过。' }
                     [void](Save-Evidence $runDir 'tray-menu-open')
                     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
                 }
@@ -156,7 +161,7 @@ try {
                         [void](Wait-Until { (Read-Scratch).text.Replace("`r`n","`n") -eq $Text.Replace("`r`n","`n") } '停止输入后文字未保存。')
                         if ((Get-EditorText $app).Replace("`r`n","`n") -ne $Text.Replace("`r`n","`n")) { throw '编辑器显示文字与输入不符。' }
                         $after = Read-Scratch
-                        if ($after.alwaysOnTop -ne $state.alwaysOnTop -or $after.autostart -ne $state.autostart) { throw '文字保存破坏偏好。' }
+                        if ($after.alwaysOnTop -ne $state.alwaysOnTop -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut) { throw '文字保存破坏偏好。' }
                     } finally {
                         if ($null -ne $clipboard) { [System.Windows.Forms.Clipboard]::SetDataObject($clipboard,$true) }
                         else { [System.Windows.Forms.Clipboard]::Clear() }
@@ -170,7 +175,8 @@ try {
                     Start-Session
                     $app = Get-App $runDir
                     [void](Wait-Until { (Get-EditorText $app).Replace("`r`n","`n") -eq $state.text.Replace("`r`n","`n") } '重启后未恢复文字。')
-                    if (-not (Assert-Pin $app ([bool]$state.alwaysOnTop)) -or (Read-Scratch).autostart -ne $state.autostart) { throw '重启后偏好不一致。' }
+                    $after = Read-Scratch
+                    if (-not (Assert-Pin $app ([bool]$state.alwaysOnTop)) -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut) { throw '重启后偏好不一致。' }
                 }
                 'hide-escape' {
                     Focus-App $app
@@ -186,6 +192,64 @@ try {
                     Click-Element $close
                     [void](Wait-Until { -not [DraftNative]::IsWindowVisible($app.handle) } '关闭按钮未隐藏窗口。')
                     [void](Get-App $runDir)
+                }
+                'hotkey-set' {
+                    $menus = @(Open-TrayMenu $app)
+                    Write-Action 'input' @{ selector = '设置召唤热键'; shortcut = $Shortcut }
+                    Click-Element (Find-HotkeySetItem $menus)
+                    [void](Wait-Until { [DraftNative]::IsWindowVisible($app.handle) -and [DraftNative]::GetForegroundWindow() -eq $app.handle } '设置召唤热键后窗口未显示或聚焦。')
+                    [void](Wait-Until {
+                        $editor = Find-Control (Get-WindowRoot $app) 'editor' @('草稿内容')
+                        $editor.Current.HasKeyboardFocus
+                    } '设置召唤热键后编辑区未聚焦。')
+                    [System.Windows.Forms.SendKeys]::SendWait((ConvertTo-SendKeys $Shortcut))
+                    [void](Wait-Until { [string](Read-Scratch).globalShortcut -eq $Shortcut } '捕获后 scratch.globalShortcut 未更新。')
+                }
+                'hotkey-press' {
+                    $chord = [string](Read-Scratch).globalShortcut
+                    if (-not $chord) { throw '未设置召唤热键，无法按下。' }
+                    $beforeVisible = [DraftNative]::IsWindowVisible($app.handle)
+                    Write-Action 'input' @{ shortcut = $chord; fromVisible = $beforeVisible }
+                    if ($beforeVisible) {
+                        Focus-App $app
+                    } else {
+                        $console = [System.Diagnostics.Process]::GetCurrentProcess().MainWindowHandle
+                        if ($console -eq [IntPtr]::Zero) { throw '当前终端没有可核对的原生控制台句柄；该入口记为未验证。' }
+                        [void][DraftNative]::SetForegroundWindow($console)
+                        if ([DraftNative]::GetForegroundWindow() -ne $console) { throw '控制台未获取焦点。' }
+                    }
+                    [System.Windows.Forms.SendKeys]::SendWait((ConvertTo-SendKeys $chord))
+                    if ($beforeVisible) {
+                        [void](Wait-Until { -not [DraftNative]::IsWindowVisible($app.handle) } '召唤热键未隐藏窗口。')
+                        [void](Get-App $runDir)
+                    } else {
+                        [void](Wait-Until { [DraftNative]::IsWindowVisible($app.handle) -and -not [DraftNative]::IsIconic($app.handle) -and [DraftNative]::GetForegroundWindow() -eq $app.handle } '召唤热键未显示或聚焦窗口。')
+                        [void](Wait-Until {
+                            $editor = Find-Control (Get-WindowRoot $app) 'editor' @('草稿内容')
+                            $editor.Current.HasKeyboardFocus
+                        } '召唤热键显示后编辑区未聚焦。')
+                    }
+                }
+                'hotkey-conflict' {
+                    $conflict = if ($PSBoundParameters.ContainsKey('Shortcut')) { $Shortcut } else { 'CommandOrControl+Shift+Escape' }
+                    $previous = [string](Read-Scratch).globalShortcut
+                    $menus = @(Open-TrayMenu $app)
+                    Write-Action 'input' @{ selector = '设置召唤热键'; shortcut = $conflict; expect = 'conflict' }
+                    Click-Element (Find-HotkeySetItem $menus)
+                    [void](Wait-Until { [DraftNative]::IsWindowVisible($app.handle) -and [DraftNative]::GetForegroundWindow() -eq $app.handle } '冲突捕获前窗口未聚焦。')
+                    [System.Windows.Forms.SendKeys]::SendWait((ConvertTo-SendKeys $conflict))
+                    Start-Sleep -Milliseconds 800
+                    if ([string](Read-Scratch).globalShortcut -ne $previous) { throw '冲突热键覆盖了原快捷键。' }
+                    $menus = @(Open-TrayMenu $app)
+                    $failed = @($menus | Where-Object { $_.Current.Name -eq '设置召唤热键（注册失败，请重试）' })
+                    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+                    if ($failed.Count -ne 1) { throw '冲突后未见中文失败托盘文案；若该组合在本机可注册，记未验证并改用占用组合。' }
+                }
+                'hotkey-clear' {
+                    $menus = @(Open-TrayMenu $app)
+                    Write-Action 'input' '右键草稿托盘，左键点击清除召唤热键'
+                    Click-Element ($menus | Where-Object { $_.Current.Name -eq '清除召唤热键' })
+                    [void](Wait-Until { -not [string](Read-Scratch).globalShortcut } '清除后 globalShortcut 仍非空。')
                 }
                 'legacy-hotkey' {
                     if ([DraftNative]::IsWindowVisible($app.handle)) { throw '先隐藏窗口再验证旧热键。' }
