@@ -1,3 +1,4 @@
+mod archive;
 mod config;
 mod store;
 
@@ -11,6 +12,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
 
 use store::DraftState;
 
@@ -31,6 +33,26 @@ fn persist(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
     store::save_to(&store_path(app)?, &draft)
+}
+
+fn archive_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("操作失败：{e}"))?;
+    Ok(archive::dir_path(dir))
+}
+
+fn open_archive_folder(app: &AppHandle) {
+    let result = archive_dir(app).and_then(|dir| {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建归档目录失败：{e}"))?;
+        app.opener()
+            .open_path(dir.display().to_string(), None::<&str>)
+            .map_err(|e| format!("{e}"))
+    });
+    if let Err(error) = result {
+        eprintln!("打开归档文件夹失败：{error}");
+    }
 }
 
 fn toggle_window(app: &AppHandle) {
@@ -179,6 +201,22 @@ fn save_text(app: AppHandle, text: String) -> Result<(), String> {
     persist(&app)
 }
 
+// 先写归档再清空草稿：清空失败时可能留下重复归档，但不会丢文字。
+#[tauri::command]
+fn archive_draft(app: AppHandle, text: String) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    let state = app.state::<AppState>();
+    let mut draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
+    archive::write_entry(&archive_dir(&app)?, &archive::timestamp_now(), &text)?;
+    let mut next = draft.clone();
+    next.text.clear();
+    store::save_to(&store_path(&app)?, &next)?;
+    *draft = next;
+    Ok(())
+}
+
 #[tauri::command]
 fn set_always_on_top(app: AppHandle, on: bool) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
@@ -276,6 +314,10 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
     )?;
     let menu = MenuBuilder::new(app)
         .text("tray-show", "显示")
+        .separator()
+        .text("tray-archive", "归档并清空")
+        .text("tray-open-archive", "打开归档文件夹")
+        .separator()
         .item(&autostart)
         .item(&hotkey_set)
         .text("tray-hotkey-clear", "清除召唤热键")
@@ -294,6 +336,10 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "tray-show" => show_window(app),
+            "tray-archive" => {
+                let _ = app.emit("archive-request", ());
+            }
+            "tray-open-archive" => open_archive_folder(app),
             "tray-autostart" => {
                 let previous = app.state::<AppState>().draft.lock().unwrap().autostart;
                 match set_autostart(app.clone(), !previous) {
@@ -335,6 +381,7 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
 pub fn run() {
     tauri::Builder::default()
         .enable_macos_default_menu(false)
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -404,6 +451,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_draft,
             save_text,
+            archive_draft,
             set_always_on_top,
             hide_window,
             set_summon_hotkey

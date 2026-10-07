@@ -120,7 +120,21 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+async function archiveDraft() {
+  const text = editor.value;
+  if (!text.trim()) return;
+  clearTimeout(saveTimer);
+  try {
+    await invoke("archive_draft", { text });
+    if (editor.value === text) editor.value = "";
+    showError("");
+  } catch {
+    showError("归档失败，草稿已保留。请重试。");
+  }
+}
+
 listen("focus-editor", focusEditor);
+listen("archive-request", archiveDraft);
 listen("hotkey-capture", () => {
   capturingHotkey = true;
   showError("请按下召唤热键，按 Escape 取消。");
