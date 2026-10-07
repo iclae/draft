@@ -2,9 +2,10 @@
 param(
     [Parameter(Mandatory)][ValidateSet('launch','doctor','drive','evidence','cleanup')][string]$Action,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$')][string]$RunId,
-    [ValidateSet('pin-toggle','tray-left','tray-menu','tray-show','minimize','save-text','restart','hide-escape','hide-close','legacy-hotkey','hotkey-set','hotkey-press','hotkey-conflict','hotkey-clear','tray-quit')][string]$Step,
+    [ValidateSet('pin-toggle','tray-left','tray-menu','tray-show','minimize','save-text','restart','hide-escape','hide-close','legacy-hotkey','hotkey-set','hotkey-press','hotkey-conflict','hotkey-clear','archive-clear','archive-open','archive-set','archive-reset','archive-unavailable','tray-quit')][string]$Step,
     [string]$Text = "草稿回归第一行`r`n第二行：中文保存与置顶",
     [string]$Shortcut = 'CommandOrControl+Shift+D',
+    [string]$ArchiveDir,
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Label = 'evidence',
     [switch]$RestoreScratch
 )
@@ -58,6 +59,34 @@ function Doctor([switch]$AllowExited) {
         globalShortcut = $chord; summonRegistered = [bool]$chord }
     Write-Json (Join-Path $runDir 'doctor.json') $status
     $status
+}
+function Add-ManifestArchive([string]$Path) {
+    # 文件一出现就记账：之后任何断言失败，cleanup 仍能只删除本 run 创建的归档。
+    $hash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    $manifest = Read-Json $manifestPath
+    $entry = [pscustomobject]@{ path = $Path; sha256 = $hash; time = (Get-Date).ToString('o') }
+    if ($manifest.PSObject.Properties['archives']) { $manifest.archives = @($manifest.archives) + @($entry) }
+    else { $manifest | Add-Member -NotePropertyName archives -NotePropertyValue @($entry) }
+    Write-Json $manifestPath $manifest
+}
+function Remove-RecordedArchives {
+    $manifest = Read-Json $manifestPath
+    if (-not $manifest.PSObject.Properties['archives']) { return }
+    foreach ($entry in @($manifest.archives)) {
+        $path = [string]$entry.path
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Write-Action 'archive-cleanup' @{ path = $path; result = 'missing' }; continue }
+        $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        if ($hash -ne $entry.sha256) { Write-Action 'archive-cleanup' @{ path = $path; result = 'hash-mismatch-kept' }; continue }
+        Remove-Item -LiteralPath $path
+        Write-Action 'archive-cleanup' @{ path = $path; result = 'deleted' }
+    }
+}
+function Read-ArchiveText([string]$Path) {
+    ([System.IO.File]::ReadAllText($Path, (New-Object System.Text.UTF8Encoding($false)))).Replace("`r`n","`n")
+}
+function Get-AlertTexts($App) {
+    $all = (Get-WindowRoot $App).FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    @($all | Where-Object { $_.Current.Name -like '归档失败，草稿已保留。*' -and -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name })
 }
 function Tray-Show([switch]$Menu) {
     $app = Get-App $runDir
@@ -129,7 +158,7 @@ try {
                     Click-Element $button
                     [void](Wait-Until { Assert-Pin $app $expected } '置顶名称、原生 topmost 或 scratch.json 未同步。')
                     $after = Read-Scratch
-                    if ($after.text -ne $state.text -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut) { throw '置顶切换破坏了文字、自启或热键偏好。' }
+                    if ($after.text -ne $state.text -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut -or [string]$after.archiveDir -ne [string]$state.archiveDir) { throw '置顶切换破坏了文字、自启或热键偏好。' }
                 }
                 'tray-left' { Tray-Show }
                 'tray-show' { Tray-Show -Menu }
@@ -144,6 +173,14 @@ try {
                         $display = ConvertTo-MenuShortcut $chord
                         if ($hotkeySet.Current.Name -ne "设置召唤热键（$display）") { throw "已设置热键时托盘项应为「设置召唤热键（$display）」。" }
                     }
+                    $custom = [string](Read-Scratch).archiveDir
+                    $archiveSet = Find-ArchiveSetItem $menus
+                    if ($archiveSet.Current.Name -match '设置失败') { throw '归档文件夹菜单处于失败文案，不能当作正常菜单通过。' }
+                    $expectedLabel = ConvertTo-ArchiveSetLabel $custom
+                    if ($archiveSet.Current.Name -ne $expectedLabel) { throw "归档文件夹托盘项应为「$expectedLabel」，实际「$($archiveSet.Current.Name)」。" }
+                    $archiveReset = $menus | Where-Object { $_.Current.Name -eq '恢复默认归档文件夹' }
+                    $expectEnabled = [bool]$custom.Trim()
+                    if ($archiveReset.Current.IsEnabled -ne $expectEnabled) { throw "「恢复默认归档文件夹」启用状态应为 $expectEnabled。" }
                     [void](Save-Evidence $runDir 'tray-menu-open')
                     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
                 }
@@ -169,7 +206,7 @@ try {
                         [void](Wait-Until { (Read-Scratch).text.Replace("`r`n","`n") -eq $Text.Replace("`r`n","`n") } '停止输入后文字未保存。')
                         if ((Get-EditorText $app).Replace("`r`n","`n") -ne $Text.Replace("`r`n","`n")) { throw '编辑器显示文字与输入不符。' }
                         $after = Read-Scratch
-                        if ($after.alwaysOnTop -ne $state.alwaysOnTop -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut) { throw '文字保存破坏偏好。' }
+                        if ($after.alwaysOnTop -ne $state.alwaysOnTop -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut -or [string]$after.archiveDir -ne [string]$state.archiveDir) { throw '文字保存破坏偏好。' }
                     } finally {
                         if ($null -ne $clipboard) { [System.Windows.Forms.Clipboard]::SetDataObject($clipboard,$true) }
                         else { [System.Windows.Forms.Clipboard]::Clear() }
@@ -184,7 +221,7 @@ try {
                     $app = Get-App $runDir
                     [void](Wait-Until { (Get-EditorText $app).Replace("`r`n","`n") -eq $state.text.Replace("`r`n","`n") } '重启后未恢复文字。')
                     $after = Read-Scratch
-                    if (-not (Assert-Pin $app ([bool]$state.alwaysOnTop)) -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut) { throw '重启后偏好不一致。' }
+                    if (-not (Assert-Pin $app ([bool]$state.alwaysOnTop)) -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut -or [string]$after.archiveDir -ne [string]$state.archiveDir) { throw '重启后偏好不一致。' }
                 }
                 'hide-escape' {
                     Focus-App $app
@@ -277,6 +314,154 @@ try {
                     Start-Sleep -Milliseconds 800
                     if ([DraftNative]::IsWindowVisible($app.handle)) { throw '旧全局热键错误地显示了窗口。' }
                 }
+                'archive-clear' {
+                    $state = Read-Scratch
+                    $expected = ([string]$state.text).Replace("`r`n","`n")
+                    if (-not $expected.Trim()) { throw 'archive-clear 需要非空草稿；先运行 save-text。' }
+                    $dir = Get-ArchiveDir $state
+                    if (([string]$state.archiveDir).Trim() -and -not (Test-Path -LiteralPath $dir -PathType Container)) { throw "自定义归档文件夹不存在：$dir；这是 archive-unavailable 的场景。" }
+                    $wasVisible = [DraftNative]::IsWindowVisible($app.handle)
+                    if ($wasVisible -and (Get-EditorText $app).Replace("`r`n","`n") -ne $expected) { throw '编辑区文字与 scratch.text 不一致（保存未落盘），先等待保存。' }
+                    $before = @(Get-ArchiveFiles $dir)
+                    $menus = @(Open-TrayMenu $app)
+                    [void](Save-Evidence $runDir 'tray-menu-before-archive')
+                    Write-Action 'input' @{ selector = '归档并清空'; dir = $dir; windowVisible = $wasVisible }
+                    Click-Element ($menus | Where-Object { $_.Current.Name -eq '归档并清空' })
+                    $created = @(Wait-Until { $new = @(Get-ArchiveFiles $dir | Where-Object { $_ -notin $before }); if ($new.Count) { $new } } '归档后目录没有出现新的 .txt。')
+                    Start-Sleep -Milliseconds 600
+                    $created = @(Get-ArchiveFiles $dir | Where-Object { $_ -notin $before })
+                    foreach ($file in $created) { Add-ManifestArchive $file }
+                    if ($created.Count -ne 1) { throw "应恰好新增 1 个归档文件，实际 $($created.Count)：$($created -join '; ')" }
+                    $file = $created[0]
+                    if ((Split-Path $file -Leaf) -notmatch '^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.txt$') { throw "归档文件名不符合 YYYY-MM-DD_HH-MM-SS[-N].txt：$file" }
+                    if ((Normalize-FolderPath (Split-Path $file -Parent)) -ine (Normalize-FolderPath $dir)) { throw "归档文件不在有效目录 $dir：$file" }
+                    if ((Read-ArchiveText $file) -ne $expected) { throw '归档文件内容与归档前 scratch.text 不一致。' }
+                    [void](Wait-Until { [string](Read-Scratch).text -eq '' } '归档后 scratch.text 未清空。')
+                    $editorEmpty = 'not-read-window-hidden'
+                    if ($wasVisible) {
+                        [void](Wait-Until { (Get-EditorText $app) -eq '' } '归档后编辑区未清空。')
+                        $editorEmpty = $true
+                    }
+                    $after = Read-Scratch
+                    if ((Get-PrefSignature $after) -ne (Get-PrefSignature $state)) { throw '归档改变了置顶、自启、热键或归档文件夹偏好。' }
+                    Write-Action 'observed' @{ archive = $file; windowVisible = $wasVisible; editorEmpty = $editorEmpty }
+                }
+                'archive-open' {
+                    $state = Read-Scratch
+                    $dir = Get-ArchiveDir $state
+                    $custom = ([string]$state.archiveDir).Trim() -ne ''
+                    $missing = $custom -and -not (Test-Path -LiteralPath $dir -PathType Container)
+                    $want = Normalize-FolderPath $dir
+                    $snapshot = @(Get-ExplorerFolders)
+                    if (@($snapshot | Where-Object { (Normalize-FolderPath $_.path) -ieq $want }).Count) { throw "Explorer 已打开 $dir；先手动关闭该窗口再验证，助手不替用户关窗口。" }
+                    $seen = @($snapshot | ForEach-Object { "$($_.hwnd)|$($_.path)" })
+                    $menus = @(Open-TrayMenu $app)
+                    [void](Save-Evidence $runDir 'tray-menu-before-open-archive')
+                    Write-Action 'input' @{ selector = '打开归档文件夹'; dir = $dir; customMissing = $missing }
+                    Click-Element ($menus | Where-Object { $_.Current.Name -eq '打开归档文件夹' })
+                    $fresh = { @(Get-ExplorerFolders | Where-Object { "$($_.hwnd)|$($_.path)" -notin $seen }) }
+                    if ($missing) {
+                        Start-Sleep -Seconds 3
+                        if (@(& $fresh).Count) { throw '自定义目录不存在，却打开了新的 Explorer 窗口。' }
+                        if (Test-Path -LiteralPath $dir) { throw '打开归档文件夹创建了缺失的自定义目录。' }
+                    } else {
+                        $entry = Wait-Until { @(& $fresh | Where-Object { (Normalize-FolderPath $_.path) -ieq $want }) | Select-Object -First 1 } "未出现路径为 $dir 的新 Explorer 窗口。"
+                        [void](Save-Evidence $runDir 'archive-open-explorer')
+                        if (@($snapshot | Where-Object { $_.hwnd -eq $entry.hwnd }).Count) { throw 'Explorer 在已有窗口的标签页打开目标；不关闭用户窗口，请人工处理并以截图为证。' }
+                        $entry.window.Quit()
+                        [void](Wait-Until { @(Get-ExplorerFolders | Where-Object { $_.hwnd -eq $entry.hwnd }).Count -eq 0 } '新 Explorer 窗口未关闭。')
+                    }
+                }
+                'archive-set' {
+                    if (-not $ArchiveDir) { throw 'archive-set 需要 -ArchiveDir。' }
+                    if (-not [System.IO.Path]::IsPathRooted($ArchiveDir)) { throw '-ArchiveDir 必须是绝对路径。' }
+                    $target = Normalize-FolderPath $ArchiveDir
+                    if (-not (Test-UnderDirectory $target $runDir)) { throw "-ArchiveDir 必须位于本 run 目录 $runDir 内，拒绝指向用户文件夹。" }
+                    if (-not (Test-Path -LiteralPath $target -PathType Container)) { New-Item -ItemType Directory -Path $target | Out-Null }
+                    $state = Read-Scratch
+                    $menus = @(Open-TrayMenu $app)
+                    [void](Save-Evidence $runDir 'tray-menu-before-archive-set')
+                    Write-Action 'input' @{ selector = '设置归档文件夹…'; archiveDir = $target }
+                    Click-Element (Find-ArchiveSetItem $menus)
+                    $picker = Wait-Until { Get-FolderPicker $app } '未出现属于本 run app 的文件夹选择器（UIA 名称「文件夹:」/「Folder:」与「选择文件夹」/「Select Folder」）。'
+                    try {
+                        [void](Save-Evidence $runDir 'archive-picker-open')
+                        $value = $null
+                        if (-not $picker.edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value)) { throw '文件夹输入框未暴露 ValuePattern。' }
+                        $value.SetValue($target)
+                        if ($value.Current.Value -ne $target) { throw '文件夹输入框读回值与设置值不符。' }
+                        $invoke = $null
+                        if (-not $picker.button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) { throw '选择文件夹按钮未暴露 InvokePattern。' }
+                        $invoke.Invoke()
+                    } catch {
+                        try { $picker.window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close() } catch { }
+                        throw
+                    }
+                    [void](Wait-Until { -not (Get-FolderPicker $app) } '选择文件夹后选择器未关闭。')
+                    [void](Wait-Until { (Normalize-FolderPath ([string](Read-Scratch).archiveDir)) -ieq $target } 'scratch.archiveDir 未更新为所选路径。')
+                    $after = Read-Scratch
+                    if ($after.text -ne $state.text -or $after.alwaysOnTop -ne $state.alwaysOnTop -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut) { throw '设置归档文件夹改变了文字、置顶、自启或热键。' }
+                    $menus = @(Open-TrayMenu $app)
+                    $expectedLabel = ConvertTo-ArchiveSetLabel ([string]$after.archiveDir)
+                    $archiveSet = Find-ArchiveSetItem $menus
+                    if ($archiveSet.Current.Name -ne $expectedLabel) { throw "设置项应为「$expectedLabel」，实际「$($archiveSet.Current.Name)」。" }
+                    if (-not ($menus | Where-Object { $_.Current.Name -eq '恢复默认归档文件夹' }).Current.IsEnabled) { throw '设置自定义目录后「恢复默认归档文件夹」应可用。' }
+                    [void](Save-Evidence $runDir 'tray-menu-archive-set')
+                    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+                }
+                'archive-reset' {
+                    $state = Read-Scratch
+                    if (-not ([string]$state.archiveDir).Trim()) { throw 'archive-reset 需要已设置自定义归档文件夹；先运行 archive-set。' }
+                    $menus = @(Open-TrayMenu $app)
+                    [void](Save-Evidence $runDir 'tray-menu-before-archive-reset')
+                    Write-Action 'input' @{ selector = '恢复默认归档文件夹'; from = $state.archiveDir }
+                    Click-Element ($menus | Where-Object { $_.Current.Name -eq '恢复默认归档文件夹' })
+                    [void](Wait-Until { [string](Read-Scratch).archiveDir -eq '' } '恢复默认后 scratch.archiveDir 仍非空。')
+                    $after = Read-Scratch
+                    if ($after.text -ne $state.text -or $after.alwaysOnTop -ne $state.alwaysOnTop -or $after.autostart -ne $state.autostart -or [string]$after.globalShortcut -ne [string]$state.globalShortcut) { throw '恢复默认归档文件夹改变了文字、置顶、自启或热键。' }
+                    $menus = @(Open-TrayMenu $app)
+                    if ((Find-ArchiveSetItem $menus).Current.Name -ne '设置归档文件夹…（默认）') { throw '恢复默认后设置项应为「设置归档文件夹…（默认）」。' }
+                    if (($menus | Where-Object { $_.Current.Name -eq '恢复默认归档文件夹' }).Current.IsEnabled) { throw '已是默认时「恢复默认归档文件夹」应置灰。' }
+                    [void](Save-Evidence $runDir 'tray-menu-archive-reset')
+                    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+                }
+                'archive-unavailable' {
+                    $state = Read-Scratch
+                    $dir = (Normalize-FolderPath ([string]$state.archiveDir))
+                    if (-not $dir -or -not (Test-UnderDirectory $dir $runDir)) { throw "archive-unavailable 需要本 run 目录内的自定义归档文件夹；先运行 archive-set -ArchiveDir <$runDir 内路径>。" }
+                    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw "自定义归档文件夹不存在：$dir" }
+                    $expected = ([string]$state.text).Replace("`r`n","`n")
+                    if (-not $expected.Trim()) { throw 'archive-unavailable 需要非空草稿；先运行 save-text。' }
+                    $defaultDir = Get-ArchiveDir ([pscustomobject]@{ archiveDir = '' })
+                    $defaultBefore = @(Get-ArchiveFiles $defaultDir)
+                    $gone = "$dir.gone-" + (Get-Date).ToString('yyyyMMdd-HHmmss')
+                    Move-Item -LiteralPath $dir -Destination $gone
+                    try {
+                        Write-Action 'input' @{ renamed = $dir; to = $gone }
+                        if ([DraftNative]::IsWindowVisible($app.handle)) {
+                            Focus-App $app
+                            (Find-Control (Get-WindowRoot $app) 'editor' @('草稿内容')).SetFocus()
+                            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+                            [void](Wait-Until { -not [DraftNative]::IsWindowVisible($app.handle) } 'Escape 未隐藏窗口。')
+                            [void](Get-App $runDir)
+                        }
+                        $menus = @(Open-TrayMenu $app)
+                        [void](Save-Evidence $runDir 'tray-menu-before-archive-unavailable')
+                        Write-Action 'input' @{ selector = '归档并清空'; dir = $dir; windowVisible = $false }
+                        Click-Element ($menus | Where-Object { $_.Current.Name -eq '归档并清空' })
+                        [void](Wait-Until { [DraftNative]::IsWindowVisible($app.handle) } '归档失败后窗口未显示。')
+                        $alerts = @(Wait-Until { $found = @(Get-AlertTexts $app); if ($found.Count) { $found } } 'UIA 未见归档失败提示；以截图为证并报告该项未验证。')
+                        if ($alerts.Count -ne 1 -or -not $alerts[0].StartsWith('归档失败，草稿已保留。归档文件夹不可用：')) { throw "提示文字不符：$($alerts -join ' | ')" }
+                        [void](Save-Evidence $runDir 'archive-unavailable-alert')
+                        if ([string](Read-Scratch).text -ne [string]$state.text) { throw '归档失败后 scratch.text 被改动。' }
+                        if (Test-Path -LiteralPath $dir) { throw '失败的归档重新创建了缺失的自定义目录。' }
+                        if (@(Get-ArchiveFiles $defaultDir | Where-Object { $_ -notin $defaultBefore }).Count) { throw '失败的归档回退写入了默认目录。' }
+                        if ((Get-EditorText $app).Replace("`r`n","`n") -ne $expected) { throw '归档失败后编辑区文字未保留。' }
+                    } finally {
+                        if (-not (Test-Path -LiteralPath $dir) -and (Test-Path -LiteralPath $gone)) { Move-Item -LiteralPath $gone -Destination $dir }
+                    }
+                    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw "未能把 $gone 改回 $dir。" }
+                }
                 'tray-quit' { Tray-Quit }
             }
             [void](Save-Evidence $runDir "$Step-after")
@@ -288,6 +473,7 @@ try {
                 $manifest = Read-Json $manifestPath
                 if ($manifest.scratchExisted) { Copy-Item (Join-Path $runDir 'scratch.before.json') -Destination $script:Scratch -Force }
                 elseif (Test-Path $script:Scratch) { Remove-Item -LiteralPath $script:Scratch }
+                Remove-RecordedArchives
             }
             [void](Save-Evidence $runDir 'cleanup-after')
             Write-Output "已清理本 run 进程；证据保留于 $runDir"

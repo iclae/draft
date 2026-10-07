@@ -141,13 +141,19 @@ function Find-HotkeySetItem($Menus) {
     if ($found.Count -ne 1) { throw '菜单缺少唯一「设置召唤热键」。' }
     $found[0]
 }
+function Find-ArchiveSetItem($Menus) {
+    $found = @($Menus | Where-Object { $_.Current.Name -like '设置归档文件夹…*' })
+    if ($found.Count -ne 1) { throw '菜单缺少唯一「设置归档文件夹…」。' }
+    $found[0]
+}
 function Open-TrayMenu($App) {
     Click-Element (Get-TrayIcon) -Right
     $menus = @(Wait-Until { $found = @(Get-AppMenus $App); if ($found.Count) { $found } } '托盘右键菜单未出现。')
-    foreach ($name in @('显示','开机自启','清除召唤热键','退出')) {
+    foreach ($name in @('显示','归档并清空','打开归档文件夹','恢复默认归档文件夹','开机自启','清除召唤热键','退出')) {
         if (@($menus | Where-Object { $_.Current.Name -eq $name }).Count -ne 1) { throw "菜单缺少唯一「$name」，也可能自启恢复失败；记录失败提示。" }
     }
     [void](Find-HotkeySetItem $menus)
+    [void](Find-ArchiveSetItem $menus)
     $menus
 }
 function Get-EditorText($App) {
@@ -158,14 +164,69 @@ function Get-EditorText($App) {
     throw '编辑器未暴露 ValuePattern/TextPattern，无法证明文字恢复。'
 }
 function Read-Scratch {
-    if (-not (Test-Path $script:Scratch)) { return [pscustomobject]@{ text = ''; alwaysOnTop = $true; autostart = $false; globalShortcut = '' } }
+    if (-not (Test-Path $script:Scratch)) { return [pscustomobject]@{ text = ''; alwaysOnTop = $true; autostart = $false; globalShortcut = ''; archiveDir = '' } }
     $state = Read-Json $script:Scratch
     # 与 store.rs 的旧文件默认值保持一致；损坏的 JSON 仍作为失败证据报告。
     if (-not $state.PSObject.Properties['autostart']) { $state | Add-Member -NotePropertyName autostart -NotePropertyValue $false }
     if (-not $state.PSObject.Properties['alwaysOnTop']) { $state | Add-Member -NotePropertyName alwaysOnTop -NotePropertyValue $true }
     if (-not $state.PSObject.Properties['text']) { $state | Add-Member -NotePropertyName text -NotePropertyValue '' }
     if (-not $state.PSObject.Properties['globalShortcut']) { $state | Add-Member -NotePropertyName globalShortcut -NotePropertyValue '' }
+    if (-not $state.PSObject.Properties['archiveDir']) { $state | Add-Member -NotePropertyName archiveDir -NotePropertyValue '' }
     $state
+}
+function Get-ArchiveDir($Scratch = (Read-Scratch)) {
+    $custom = ([string]$Scratch.archiveDir).Trim()
+    if ($custom) { return $custom }
+    Join-Path $env:APPDATA 'com.iclae.draft\archive'
+}
+function ConvertTo-ArchiveSetLabel([string]$Custom) {
+    $custom = $Custom.Trim()
+    $max = 36
+    if (-not $custom) { $shown = '默认' }
+    elseif ($custom.Length -le $max) { $shown = $custom }
+    else {
+        $head = [int][math]::Floor($max / 2)
+        $tail = $max - 1 - $head
+        $shown = $custom.Substring(0, $head) + '…' + $custom.Substring($custom.Length - $tail)
+    }
+    "设置归档文件夹…（$shown）"
+}
+function Get-ArchiveFiles([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return @() }
+    @(Get-ChildItem -LiteralPath $Dir -Filter '*.txt' -File | ForEach-Object FullName)
+}
+function Get-PrefSignature($Scratch) {
+    "$($Scratch.alwaysOnTop)|$($Scratch.autostart)|$($Scratch.globalShortcut)|$($Scratch.archiveDir)"
+}
+function Normalize-FolderPath([string]$Path) {
+    try { $Path = [System.IO.Path]::GetFullPath($Path) } catch { }
+    $Path.TrimEnd('\')
+}
+function Test-UnderDirectory([string]$Path, [string]$Root) {
+    (Normalize-FolderPath $Path).StartsWith((Normalize-FolderPath $Root) + '\', [System.StringComparison]::OrdinalIgnoreCase)
+}
+function Get-ExplorerFolders {
+    $shell = New-Object -ComObject Shell.Application
+    $result = @()
+    foreach ($window in @($shell.Windows())) {
+        try {
+            $path = [string]$window.Document.Folder.Self.Path
+            if ($path) { $result += [pscustomobject]@{ hwnd = [int64]$window.HWND; path = $path; window = $window } }
+        } catch { }
+    }
+    $result
+}
+function Get-FolderPicker($App) {
+    $byApp = New-Object System.Windows.Automation.PropertyCondition -ArgumentList @([System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$App.process.ProcessId)
+    $found = @()
+    foreach ($top in @([System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $byApp))) {
+        if ($top.Current.NativeWindowHandle -eq [int64]$App.handle -or $top.Current.IsOffscreen) { continue }
+        $all = @($top.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+        $edits = @($all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $_.Current.Name -match '^(文件夹|Folder)\s*[:：]?$' })
+        $buttons = @($all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^(选择文件夹|Select Folder)(\(.\))?$' })
+        if ($edits.Count -eq 1 -and $buttons.Count -eq 1) { $found += [pscustomobject]@{ window = $top; edit = $edits[0]; button = $buttons[0] } }
+    }
+    if ($found.Count -eq 1) { $found[0] }
 }
 function Assert-Pin($App, [bool]$Expected) {
     $button = Find-Control (Get-WindowRoot $App) 'alwaysOnTop' @('置顶','取消置顶')
