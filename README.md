@@ -60,3 +60,11 @@ npm start
 ## 图标来源与许可
 
 右下角置顶图标内嵌于 `src/index.html`，采用 [Bootstrap Icons 的 pin-angle](https://icons.getbootstrap.com/icons/pin-angle/)，来源为 Bootstrap Authors，按 [MIT 许可](https://github.com/twbs/icons/blob/main/LICENSE)使用。仅调整尺寸和无障碍属性，图形路径保留原样；无需新增依赖或联网加载。版权与完整许可原文见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。
+
+## Agent skills
+
+仓库内预置项目级 Agent Skills，检出后即可被 Claude Code、Codex 与 Cursor CLI 加载：
+
+- **pstack**（[backnotprop/pstack](https://github.com/backnotprop/pstack) 多 harness 镜像，MIT，插件 0.15.9）：经 `npx skills add` 安装到 `.agents/skills/` 与 `.claude/skills/`，并复制到 `.codex/skills/`、`.cursor/skills/`。来源、锁文件与刷新方式见 [PSTACK-VENDOR.md](PSTACK-VENDOR.md)；署名在 [third_party/backnotprop-pstack](third_party/backnotprop-pstack)。
+- **verify-draft**：仅在 `.cursor/skills/verify-draft/`，用于 Windows 上验证草稿窗口、托盘与持久化；不属于 pstack。
+
