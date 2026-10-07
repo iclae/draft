@@ -19,6 +19,10 @@ npm start
 
 首次运行会编译 Rust，后续启动更快。窗口启动后聚焦编辑区。运行 `npm test` 检查前端交互和草稿持久化；Linux 可运行 `npm run smoke` 检查窗口启动。
 
+## Agent skills
+
+本仓库的 `verify-draft` 在 `.cursor/skills/`。Claude Code / Codex 用的 pstack 技能来自社区版 [ericlitman/open-pstack](https://github.com/ericlitman/open-pstack)，分别在 `.claude/skills/` 与 `.codex/skills/`。说明见 `.claude/skills/PSTACK-VENDOR.md`。
+
 ## 使用
 
 | 功能 | 行为 |

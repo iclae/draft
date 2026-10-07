@@ -1,0 +1,1 @@
+open-pstack skills vendored here (mirrors `.claude/skills/`). Attribution, MIT license (Copyright (c) 2026 Lauren Tan), cursor-team-kit MIT, and upstream commit: see [../../.claude/skills/PSTACK-VENDOR.md](../../.claude/skills/PSTACK-VENDOR.md).
