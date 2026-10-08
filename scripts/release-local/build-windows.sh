@@ -24,7 +24,7 @@ need makensis "sudo apt install nsis"
 need lld-link "sudo apt install lld"
 need llvm-rc "sudo apt install llvm"
 need cargo-xwin "cargo install --locked cargo-xwin"
-rustup target list --installed | grep -qx x86_64-pc-windows-msvc || die "缺少 Rust 目标：rustup target add x86_64-pc-windows-msvc"
+grep -qx x86_64-pc-windows-msvc <<< "$(rustup target list --installed)" || die "缺少 Rust 目标：rustup target add x86_64-pc-windows-msvc"
 
 cd "$REPO_ROOT"
 node scripts/check-version.cjs
@@ -41,8 +41,8 @@ say "检查安装包"
 kind="$(file -b "$SETUP")"; echo "$kind"
 [[ "$kind" == *"PE32 executable"*"Nullsoft Installer"* ]] || die "不是 NSIS 安装程序"
 if command -v 7z >/dev/null 2>&1; then
-  7z l "$SETUP" | grep -q ' draft\.exe$' || die "安装包里没有 draft.exe"
-  7z e -so "$SETUP" draft.exe | file - | grep -q 'PE32+ executable.*x86-64' || die "draft.exe 不是 x64 程序"
+  grep -q ' draft\.exe$' <<< "$(7z l "$SETUP")" || die "安装包里没有 draft.exe"
+  grep -q 'PE32+ executable.*x86-64' <<< "$(7z e -so "$SETUP" draft.exe | file -)" || die "draft.exe 不是 x64 程序"
   echo "安装包内含 x64 draft.exe"
 else
   echo "未安装 7z，跳过安装包内容检查（sudo apt install 7zip）"

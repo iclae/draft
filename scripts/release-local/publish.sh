@@ -45,7 +45,8 @@ tag_sha="$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)"
 head_sha="$(git rev-parse HEAD)"
 [ "$tag_sha" = "$head_sha" ] || echo "注意：标签 $TAG 指向 ${tag_sha:0:7}，当前检出的是 ${head_sha:0:7}"
 
-release_json="$(gh api --paginate "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\")" | head -n 1)"
+release_json="$(gh api --paginate "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\")")"
+release_json="$(head -n 1 <<< "$release_json")"
 if [ -z "$release_json" ]; then
   say "创建草稿 Release $TAG"
   body=$(printf '%s\n' \

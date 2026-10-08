@@ -135,8 +135,10 @@ for arch in x86_64 arm64; do
   minos="$(otool -arch "$arch" -l "$BIN" | awk '/LC_BUILD_VERSION/{f=1} f && $1 == "minos" {print $2; exit}')"
   echo "$arch minos：$minos"; [ "$minos" = "12.0" ] || die "$arch minos 不是 12.0"
 done
-codesign -dv "$APP" 2>&1 | grep -E 'Identifier|Signature|Format'
-codesign -dv "$APP" 2>&1 | grep -q 'Signature=adhoc' || die "不是 ad-hoc 签名"
+# 先存下输出再匹配：直接 `codesign | grep -q` 在 pipefail 下会因 grep 提前退出、codesign 收到 SIGPIPE 而误判失败
+sig_info="$(codesign -dv "$APP" 2>&1)"
+grep -E 'Identifier|Signature|Format' <<< "$sig_info"
+grep -q 'Signature=adhoc' <<< "$sig_info" || die "不是 ad-hoc 签名"
 codesign --verify --deep --strict "$APP"
 hdiutil verify -quiet "$DMG" || die "dmg 校验失败"
 
