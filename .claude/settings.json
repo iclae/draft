@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "mkdir -p \"$HOME/.agents\" && cp \"$CLAUDE_PROJECT_DIR/.agents/pstack-models.md\" \"$HOME/.agents/pstack-models.md\""
+          }
+        ]
+      }
+    ]
+  }
+}
