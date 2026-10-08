@@ -38,6 +38,11 @@ if [ -d toolchain ]; then
       "$dir/install.sh" --prefix="$RUST_PREFIX" --disable-ldconfig --without=rust-docs >/dev/null
     done
     rm -rf "$tmp"
+    # 独立安装包把 libLLVM.dylib 放在 lib/，而 rust-objcopy（release 配置 strip 时用）只在
+    # lib/rustlib/<主机>/lib 里找它，缺了就会跳过 strip。补一个链接。
+    for objcopy in "$RUST_PREFIX"/lib/rustlib/*/bin/rust-objcopy; do
+      if [ -e "$objcopy" ]; then ln -sf ../../../libLLVM.dylib "$(dirname "$objcopy")/../lib/libLLVM.dylib"; fi
+    done
   fi
   # Tauri CLI 用 `rustup target list` 检查目标；机器上可能有旧版 rustup 或别的工具链，
   # 用一个只报告自带工具链已装目标的 rustup 替身挡在前面，不让它调用系统 rustup。
