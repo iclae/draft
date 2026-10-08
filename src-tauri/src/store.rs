@@ -2,9 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::config;
+use crate::font_size;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,10 +21,26 @@ pub struct DraftState {
     /// 空字符串表示使用默认归档目录。
     #[serde(default)]
     pub archive_dir: String,
+    /// 编辑区字号（px），读取时吸附到档位。
+    #[serde(default = "default_font_size", deserialize_with = "lenient_font_size")]
+    pub font_size: u16,
 }
 
 fn default_always_on_top() -> bool {
     config::ALWAYS_ON_TOP_DEFAULT
+}
+
+fn default_font_size() -> u16 {
+    font_size::FONT_SIZE_DEFAULT
+}
+
+// 手改出的非法字号（负数、小数、字符串）不应让整个草稿文件被当成损坏。
+fn lenient_font_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_f64()
+        .map(|v| v.round().clamp(0.0, f64::from(u16::MAX)) as u16)
+        .unwrap_or(font_size::FONT_SIZE_DEFAULT))
 }
 
 impl Default for DraftState {
@@ -34,6 +51,7 @@ impl Default for DraftState {
             autostart: false,
             global_shortcut: String::new(),
             archive_dir: String::new(),
+            font_size: font_size::FONT_SIZE_DEFAULT,
         }
     }
 }
@@ -46,8 +64,11 @@ pub fn load_from(path: &Path) -> DraftState {
     let Ok(raw) = fs::read_to_string(path) else {
         return DraftState::default();
     };
-    match serde_json::from_str(&raw) {
-        Ok(state) => state,
+    match serde_json::from_str::<DraftState>(&raw) {
+        Ok(mut state) => {
+            state.font_size = font_size::normalize_font_size(state.font_size);
+            state
+        }
         Err(error) => {
             // 保留损坏文件，否则下一次保存会覆盖用户的草稿。
             let millis = SystemTime::now()
@@ -109,6 +130,7 @@ mod tests {
                 autostart: true,
                 global_shortcut: "CommandOrControl+Shift+D".into(),
                 archive_dir: "D:\\Notes".into(),
+                font_size: 20,
             },
         )
         .unwrap();
@@ -119,6 +141,7 @@ mod tests {
         assert!(loaded.autostart);
         assert_eq!(loaded.global_shortcut, "CommandOrControl+Shift+D");
         assert_eq!(loaded.archive_dir, "D:\\Notes");
+        assert_eq!(loaded.font_size, 20);
 
         let mut disabled = loaded;
         disabled.autostart = false;
@@ -242,5 +265,65 @@ mod tests {
                 .unwrap();
         assert_eq!(draft.archive_dir, "");
         assert_eq!(draft.global_shortcut, "Ctrl+D");
+    }
+
+    #[test]
+    fn legacy_draft_defaults_font_size_to_15() {
+        let draft: DraftState = serde_json::from_str(
+            r#"{"text":"已有草稿","alwaysOnTop":true,"autostart":false,"globalShortcut":"","archiveDir":""}"#,
+        )
+        .unwrap();
+        assert_eq!(draft.font_size, 15);
+        assert_eq!(DraftState::default().font_size, 15);
+    }
+
+    #[test]
+    fn font_size_serializes_as_camel_case() {
+        let json = serde_json::to_value(DraftState {
+            font_size: 18,
+            ..DraftState::default()
+        })
+        .unwrap();
+        assert_eq!(json["fontSize"], 18);
+    }
+
+    #[test]
+    fn invalid_font_size_falls_back_without_losing_draft() {
+        for raw in [
+            r#"{"text":"草稿","fontSize":"大"}"#,
+            r#"{"text":"草稿","fontSize":null}"#,
+        ] {
+            let draft: DraftState = serde_json::from_str(raw).unwrap();
+            assert_eq!(draft.text, "草稿");
+            assert_eq!(draft.font_size, 15);
+        }
+        let draft: DraftState = serde_json::from_str(r#"{"text":"草稿","fontSize":-3}"#).unwrap();
+        assert_eq!(draft.font_size, 0);
+        let draft: DraftState =
+            serde_json::from_str(r#"{"text":"草稿","fontSize":99999}"#).unwrap();
+        assert_eq!(draft.font_size, u16::MAX);
+    }
+
+    #[test]
+    fn load_normalizes_off_table_font_size() {
+        let dir = unique_dir("font");
+        let path = dir.join("scratch.json");
+        for (stored, expected) in [
+            ("17", 16),
+            ("23", 24),
+            ("9", 12),
+            ("99999", 32),
+            ("-3", 12),
+            ("15.6", 16),
+        ] {
+            fs::write(&path, format!(r#"{{"text":"草稿","fontSize":{stored}}}"#)).unwrap();
+            let loaded = load_from(&path);
+            assert_eq!(loaded.text, "草稿");
+            assert_eq!(loaded.font_size, expected, "fontSize {stored}");
+            assert!(path.exists());
+        }
+        fs::write(&path, r#"{"text":"草稿"}"#).unwrap();
+        assert_eq!(load_from(&path).font_size, 15);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,6 +1,7 @@
 mod app_menu;
 mod archive;
 mod config;
+mod font_size;
 mod launch_location;
 mod store;
 
