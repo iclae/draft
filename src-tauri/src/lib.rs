@@ -1,6 +1,7 @@
 mod app_menu;
 mod archive;
 mod config;
+mod font_size;
 mod launch_location;
 mod store;
 
@@ -8,7 +9,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{
-    menu::{CheckMenuItem, MenuBuilder, MenuItem},
+    menu::{CheckMenuItem, MenuBuilder, MenuItem, Submenu, SubmenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WindowEvent,
 };
@@ -24,10 +25,18 @@ struct ArchiveMenu {
     reset: MenuItem<tauri::Wry>,
 }
 
+struct FontMenu {
+    submenu: Submenu<tauri::Wry>,
+    bigger: MenuItem<tauri::Wry>,
+    smaller: MenuItem<tauri::Wry>,
+    reset: MenuItem<tauri::Wry>,
+}
+
 struct AppState {
     draft: Mutex<DraftState>,
     hotkey_set_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     archive_menu: Mutex<Option<ArchiveMenu>>,
+    font_menu: Mutex<Option<FontMenu>>,
 }
 
 fn store_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -121,6 +130,45 @@ fn open_archive_folder(app: &AppHandle) {
     });
     if let Err(error) = result {
         eprintln!("打开归档文件夹失败：{error}");
+    }
+}
+
+fn set_font_menu(app: &AppHandle, size: u16) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(guard) = state.font_menu.lock() else {
+        return;
+    };
+    let Some(menu) = guard.as_ref() else {
+        return;
+    };
+    let _ = menu.submenu.set_text(font_size::menu_label(size));
+    let _ = menu.bigger.set_enabled(size < font_size::FONT_SIZE_MAX);
+    let _ = menu.smaller.set_enabled(size > font_size::FONT_SIZE_MIN);
+    let _ = menu.reset.set_enabled(size != font_size::FONT_SIZE_DEFAULT);
+}
+
+/// 保存新字号，刷新托盘菜单，并通知窗口更新编辑区。
+fn change_font_size(app: &AppHandle, next_size: impl FnOnce(u16) -> u16) -> Result<u16, String> {
+    let state = app.state::<AppState>();
+    let mut draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
+    let size = next_size(draft.font_size);
+    if size != draft.font_size {
+        let mut next = draft.clone();
+        next.font_size = size;
+        store::save_to(&store_path(app)?, &next)?;
+        *draft = next;
+    }
+    drop(draft);
+    set_font_menu(app, size);
+    let _ = app.emit("font-size", size);
+    Ok(size)
+}
+
+fn tray_change_font_size(app: &AppHandle, next_size: impl FnOnce(u16) -> u16) {
+    if let Err(error) = change_font_size(app, next_size) {
+        eprintln!("设置字体大小失败：{error}");
     }
 }
 
@@ -303,6 +351,7 @@ fn set_global_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
 struct LoadPayload {
     text: String,
     always_on_top: bool,
+    font_size: u16,
     store_path: String,
 }
 
@@ -317,6 +366,7 @@ fn load_draft(app: AppHandle) -> Result<LoadPayload, String> {
     Ok(LoadPayload {
         text: draft.text,
         always_on_top: draft.always_on_top,
+        font_size: draft.font_size,
         store_path: store_path(&app)?.display().to_string(),
     })
 }
@@ -454,6 +504,16 @@ fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn step_font_size(app: AppHandle, delta: i8) -> Result<u16, String> {
+    change_font_size(&app, |current| font_size::step_font_size(current, delta))
+}
+
+#[tauri::command]
+fn reset_font_size(app: AppHandle) -> Result<u16, String> {
+    change_font_size(&app, |_| font_size::FONT_SIZE_DEFAULT)
+}
+
+#[tauri::command]
 fn hide_window(app: AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
@@ -472,12 +532,13 @@ fn begin_hotkey_capture(app: &AppHandle) {
 
 fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> tauri::Result<()> {
     let state = app.state::<AppState>();
-    let (on, hotkey_label, archive_custom) = {
+    let (on, hotkey_label, archive_custom, size) = {
         let draft = state.draft.lock().unwrap();
         (
             draft.autostart,
             hotkey_set_menu_label(&draft.global_shortcut, hotkey_failed),
             draft.archive_dir.clone(),
+            draft.font_size,
         )
     };
     let autostart = CheckMenuItem::with_id(
@@ -513,6 +574,34 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
         !archive_custom.trim().is_empty(),
         None::<&str>,
     )?;
+    // 快捷键由窗口内的按键处理，托盘菜单里的组合只作提示，不注册全局热键。
+    let font_bigger = MenuItem::with_id(
+        app,
+        "tray-font-bigger",
+        "放大",
+        size < font_size::FONT_SIZE_MAX,
+        Some("CmdOrCtrl+="),
+    )?;
+    let font_smaller = MenuItem::with_id(
+        app,
+        "tray-font-smaller",
+        "缩小",
+        size > font_size::FONT_SIZE_MIN,
+        Some("CmdOrCtrl+-"),
+    )?;
+    let font_reset = MenuItem::with_id(
+        app,
+        "tray-font-reset",
+        "恢复默认",
+        size != font_size::FONT_SIZE_DEFAULT,
+        Some("CmdOrCtrl+0"),
+    )?;
+    let font_menu = SubmenuBuilder::with_id(app, "tray-font", font_size::menu_label(size))
+        .item(&font_bigger)
+        .item(&font_smaller)
+        .separator()
+        .item(&font_reset)
+        .build()?;
     let menu = MenuBuilder::new(app)
         .text("tray-show", "显示")
         .separator()
@@ -520,6 +609,8 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
         .text("tray-open-archive", "打开归档文件夹")
         .item(&archive_set)
         .item(&archive_reset)
+        .separator()
+        .item(&font_menu)
         .separator()
         .item(&autostart)
         .item(&hotkey_set)
@@ -531,6 +622,12 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
     *app.state::<AppState>().archive_menu.lock().unwrap() = Some(ArchiveMenu {
         set: archive_set,
         reset: archive_reset,
+    });
+    *app.state::<AppState>().font_menu.lock().unwrap() = Some(FontMenu {
+        submenu: font_menu,
+        bigger: font_bigger,
+        smaller: font_smaller,
+        reset: font_reset,
     });
     let icon = app
         .default_window_icon()
@@ -549,6 +646,9 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
             "tray-open-archive" => open_archive_folder(app),
             "tray-archive-set" => pick_archive_folder(app),
             "tray-archive-reset" => change_archive_dir(app, String::new()),
+            "tray-font-bigger" => tray_change_font_size(app, |s| font_size::step_font_size(s, 1)),
+            "tray-font-smaller" => tray_change_font_size(app, |s| font_size::step_font_size(s, -1)),
+            "tray-font-reset" => tray_change_font_size(app, |_| font_size::FONT_SIZE_DEFAULT),
             "tray-autostart" => {
                 let previous = app.state::<AppState>().draft.lock().unwrap().autostart;
                 if !previous {
@@ -643,6 +743,7 @@ pub fn run() {
                 draft: Mutex::new(draft),
                 hotkey_set_item: Mutex::new(None),
                 archive_menu: Mutex::new(None),
+                font_menu: Mutex::new(None),
             });
             build_tray(app, autostart_error.is_some(), hotkey_error.is_some())?;
 
@@ -680,7 +781,9 @@ pub fn run() {
             archive_draft,
             set_always_on_top,
             hide_window,
-            set_summon_hotkey
+            set_summon_hotkey,
+            step_font_size,
+            reset_font_size
         ])
         .run(tauri::generate_context!())
         .expect("运行草稿应用失败");

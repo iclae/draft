@@ -3,7 +3,10 @@ const { readFileSync } = require("node:fs");
 const { test } = require("node:test");
 const vm = require("node:vm");
 
-function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, failArchive = false } = {}) {
+const FONT_STEPS = [12, 13, 14, 15, 16, 18, 20, 24, 28, 32];
+
+function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, failArchive = false, fontSize, failFont = false, platform = "Win32" } = {}) {
+  let currentFont = fontSize ?? 15;
   const elements = new Map();
   const calls = [];
   const timers = [];
@@ -16,6 +19,7 @@ function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, fa
         elements.set(id, {
           value: "", textContent: "", hidden: true, disabled: false,
           attributes: {}, handlers: {},
+          style: { props: {}, setProperty(name, value) { this.props[name] = value; } },
           setAttribute(name, value) { this.attributes[name] = String(value); },
           getAttribute(name) { return this.attributes[name]; },
           addEventListener(name, handler) { this.handlers[name] = handler; },
@@ -28,11 +32,22 @@ function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, fa
   };
   vm.runInNewContext(readFileSync("src/main.js", "utf8"), {
     document,
+    navigator: { platform },
     window: { __TAURI__: {
       core: { async invoke(command, args) {
         calls.push({ command, args });
         if (command === "load_draft") {
-          return { text: "已有草稿", alwaysOnTop };
+          return fontSize === undefined ? { text: "已有草稿", alwaysOnTop } : { text: "已有草稿", alwaysOnTop, fontSize };
+        }
+        if ((command === "step_font_size" || command === "reset_font_size") && failFont) throw "写入草稿文件失败";
+        if (command === "step_font_size") {
+          const index = Math.min(Math.max(FONT_STEPS.indexOf(currentFont) + args.delta, 0), FONT_STEPS.length - 1);
+          currentFont = FONT_STEPS[index];
+          return currentFont;
+        }
+        if (command === "reset_font_size") {
+          currentFont = 15;
+          return currentFont;
         }
         if (command === "set_always_on_top" && failPin) throw new Error("系统错误");
         if (command === "set_summon_hotkey" && failHotkey) throw new Error("占用");
@@ -270,4 +285,110 @@ test("编辑区的剪切/拷贝/粘贴/撤销/重做/全选快捷键不被前端
     }
   }
   assert.equal(ui.calls.length, before);
+});
+
+function press(ui, init) {
+  let prevented = false;
+  ui.events.keydown({ code: "", altKey: false, shiftKey: false, ctrlKey: false, metaKey: false, ...init, preventDefault() { prevented = true; } });
+  return prevented;
+}
+
+const fontCalls = (ui) => ui.calls.filter((c) => c.command === "step_font_size" || c.command === "reset_font_size")
+  .map((c) => (c.command === "reset_font_size" ? "reset" : c.args.delta));
+
+test("字号只作用于编辑区：CSS 变量控制 #editor，行高与状态栏字号不变，WebView 缩放热键关闭", () => {
+  const css = readFileSync("src/styles.css", "utf8");
+  const editorRule = css.match(/#editor\s*\{([^}]+)\}/)[1];
+  assert.match(editorRule, /font:\s*15px\/1\.45\b/);
+  assert.match(editorRule, /font-size:\s*var\(--editor-font-size,\s*15px\)/);
+  assert.equal(css.match(/--editor-font-size/g).length, 1);
+  assert.match(css.match(/\.status\s*\{([^}]+)\}/)[1], /font-size:\s*11px/);
+  const conf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+  const main = conf.app.windows.find((w) => w.label === "main");
+  assert.equal(main.zoomHotkeysEnabled, false);
+});
+
+test("启动时应用保存的字号，缺省时保持 CSS 默认", async () => {
+  const ui = openDraft({ fontSize: 20 });
+  await settle();
+  assert.equal(ui.elements.get("editor").style.props["--editor-font-size"], "20px");
+  const legacy = openDraft();
+  await settle();
+  assert.equal(legacy.elements.get("editor").style.props["--editor-font-size"], undefined);
+});
+
+test("Windows 上 Ctrl+= / Ctrl++ / 小键盘 + 放大，Ctrl+- 缩小，Ctrl+0 恢复默认", async () => {
+  const ui = openDraft();
+  await settle();
+  const editor = ui.elements.get("editor");
+  assert.equal(press(ui, { key: "=", code: "Equal", ctrlKey: true }), true);
+  await settle();
+  assert.equal(editor.style.props["--editor-font-size"], "16px");
+  assert.equal(press(ui, { key: "+", code: "Equal", ctrlKey: true, shiftKey: true }), true);
+  assert.equal(press(ui, { key: "+", code: "NumpadAdd", ctrlKey: true }), true);
+  await settle();
+  assert.equal(editor.style.props["--editor-font-size"], "20px");
+  assert.equal(press(ui, { key: "-", code: "Minus", ctrlKey: true }), true);
+  assert.equal(press(ui, { key: "-", code: "NumpadSubtract", ctrlKey: true }), true);
+  await settle();
+  assert.equal(editor.style.props["--editor-font-size"], "16px");
+  assert.equal(press(ui, { key: "0", code: "Digit0", ctrlKey: true }), true);
+  await settle();
+  assert.equal(editor.style.props["--editor-font-size"], "15px");
+  assert.equal(press(ui, { key: "Insert", code: "Numpad0", ctrlKey: true }), true);
+  await settle();
+  assert.deepEqual(fontCalls(ui), [1, 1, 1, -1, -1, "reset", "reset"]);
+  assert.equal(ui.calls.some((c) => c.command === "hide_window"), false);
+});
+
+test("macOS 上用 Cmd 调字号，Ctrl 组合与不带修饰键的输入不拦截", async () => {
+  const mac = openDraft({ platform: "MacIntel" });
+  await settle();
+  assert.equal(press(mac, { key: "=", code: "Equal", metaKey: true }), true);
+  assert.equal(press(mac, { key: "-", code: "Minus", metaKey: true }), true);
+  assert.equal(press(mac, { key: "0", code: "Digit0", metaKey: true }), true);
+  assert.equal(press(mac, { key: "=", code: "Equal", ctrlKey: true }), false);
+  assert.equal(press(mac, { key: "=", code: "Equal" }), false);
+  assert.equal(press(mac, { key: "0", code: "Digit0", metaKey: true, altKey: true }), false);
+  await settle();
+  assert.deepEqual(fontCalls(mac), [1, -1, "reset"]);
+
+  const win = openDraft();
+  await settle();
+  assert.equal(press(win, { key: "=", code: "Equal", metaKey: true }), false);
+  assert.equal(press(win, { key: "-", code: "Minus" }), false);
+  assert.equal(press(win, { key: "0", code: "Digit0", shiftKey: true }), false);
+  assert.deepEqual(fontCalls(win), []);
+});
+
+test("捕获召唤热键时字号快捷键不生效", async () => {
+  const ui = openDraft();
+  await settle();
+  ui.listeners["hotkey-capture"]();
+  press(ui, { key: "=", code: "Equal", ctrlKey: true });
+  press(ui, { key: "0", code: "Digit0", ctrlKey: true, shiftKey: true });
+  await settle();
+  assert.deepEqual(fontCalls(ui), []);
+  assert.equal(ui.calls.at(-1)?.command, "set_summon_hotkey");
+  assert.equal(ui.calls.at(-1).args.shortcut, "CommandOrControl+Shift+0");
+  assert.equal(ui.elements.get("editor").style.props["--editor-font-size"], undefined);
+});
+
+test("托盘调整字号后通过 font-size 事件更新编辑区", async () => {
+  const ui = openDraft();
+  await settle();
+  ui.listeners["font-size"]({ payload: 24 });
+  assert.equal(ui.elements.get("editor").style.props["--editor-font-size"], "24px");
+  ui.listeners["font-size"]({ payload: "坏值" });
+  assert.equal(ui.elements.get("editor").style.props["--editor-font-size"], "24px");
+});
+
+test("字号保存失败时显示中文错误且不改编辑区", async () => {
+  const ui = openDraft({ failFont: true });
+  await settle();
+  press(ui, { key: "=", code: "Equal", ctrlKey: true });
+  await settle();
+  assert.equal(ui.elements.get("error").hidden, false);
+  assert.equal(ui.elements.get("error").textContent, "字体大小设置失败，请重试。");
+  assert.equal(ui.elements.get("editor").style.props["--editor-font-size"], undefined);
 });

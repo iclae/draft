@@ -94,4 +94,6 @@ body {
   background: transparent;
   color: inherit;
   font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* 字号由 main.js 按保存的设置写入，只影响编辑区。 */
+  font-size: var(--editor-font-size, 15px);
 }

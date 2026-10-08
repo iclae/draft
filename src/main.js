@@ -5,6 +5,8 @@ const editor = document.getElementById("editor");
 const alwaysOnTop = document.getElementById("alwaysOnTop");
 const error = document.getElementById("error");
 
+const isMac = /Mac/i.test(globalThis.navigator?.platform ?? "");
+
 let saveTimer = null;
 let capturingHotkey = false;
 
@@ -34,6 +36,35 @@ function updatePin(on) {
   const label = on ? "取消置顶" : "置顶";
   alwaysOnTop.title = label;
   alwaysOnTop.setAttribute("aria-label", label);
+}
+
+function applyFontSize(px) {
+  const size = Number(px);
+  if (Number.isFinite(size) && size > 0) {
+    editor.style.setProperty("--editor-font-size", `${size}px`);
+  }
+}
+
+// macOS 用 Cmd，Windows 用 Ctrl：= / + 放大，- 缩小，0 恢复默认（含小键盘）。
+function fontSizeRequest(event) {
+  const primary = isMac ? event.metaKey : event.ctrlKey;
+  const other = isMac ? event.ctrlKey : event.metaKey;
+  if (!primary || other || event.altKey) return null;
+  const code = event.code || "";
+  if (event.key === "=" || event.key === "+" || code === "NumpadAdd") return 1;
+  if (event.key === "-" || code === "NumpadSubtract") return -1;
+  if (event.key === "0" || code === "Numpad0") return 0;
+  return null;
+}
+
+function changeFontSize(delta) {
+  const request = delta === 0 ? invoke("reset_font_size") : invoke("step_font_size", { delta });
+  return request
+    .then((px) => {
+      applyFontSize(px);
+      showError("");
+    })
+    .catch(() => showError("字体大小设置失败，请重试。"));
 }
 
 function keyFromEvent(event) {
@@ -73,6 +104,7 @@ async function init() {
     const state = await invoke("load_draft");
     editor.value = state.text ?? "";
     updatePin(Boolean(state.alwaysOnTop));
+    applyFontSize(state.fontSize);
     alwaysOnTop.disabled = false;
   } catch {
     showError("草稿加载失败，请重新打开应用。");
@@ -115,6 +147,12 @@ document.addEventListener("keydown", (event) => {
       });
     return;
   }
+  const fontDelta = fontSizeRequest(event);
+  if (fontDelta !== null) {
+    event.preventDefault();
+    changeFontSize(fontDelta);
+    return;
+  }
   if (event.key === "Escape") {
     invoke("hide_window");
   }
@@ -135,6 +173,7 @@ async function archiveDraft() {
 
 listen("focus-editor", focusEditor);
 listen("archive-request", archiveDraft);
+listen("font-size", (event) => applyFontSize(event.payload));
 listen("autostart-blocked", (event) => showError(event.payload));
 listen("hotkey-capture", () => {
   capturingHotkey = true;
