@@ -1,3 +1,4 @@
+mod app_menu;
 mod archive;
 mod config;
 mod launch_location;
@@ -537,8 +538,12 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .enable_macos_default_menu(false)
+    // 不用 Tauri 默认菜单（含文件/显示/窗口）。macOS 只装应用 +「编辑」菜单，编辑快捷键才能生效；
+    // Windows/Linux 不设应用菜单，窗口没有菜单栏。
+    let builder = tauri::Builder::default().enable_macos_default_menu(false);
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(app_menu::build);
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
