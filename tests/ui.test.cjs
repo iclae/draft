@@ -3,12 +3,13 @@ const { readFileSync } = require("node:fs");
 const { test } = require("node:test");
 const vm = require("node:vm");
 
-function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false } = {}) {
+function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, failArchive = false } = {}) {
   const elements = new Map();
   const calls = [];
   const timers = [];
   const events = {};
   const listeners = {};
+  const cancelled = new Set();
   const document = {
     getElementById(id) {
       if (!elements.has(id)) {
@@ -35,13 +36,19 @@ function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false } =
         }
         if (command === "set_always_on_top" && failPin) throw new Error("系统错误");
         if (command === "set_summon_hotkey" && failHotkey) throw new Error("占用");
+        if (command === "archive_draft" && failArchive) throw "归档文件夹不可用：D:\\Notes";
       } },
       event: { listen(name, handler) { listeners[name] = handler; } },
     } },
-    clearTimeout() {},
-    setTimeout(callback) { timers.push(callback); },
+    clearTimeout(id) { cancelled.add(id); },
+    setTimeout(callback) { timers.push(callback); return timers.length - 1; },
   });
-  return { elements, calls, timers, events, listeners };
+  const firePending = async () => {
+    for (const [id, callback] of timers.entries()) {
+      if (!cancelled.has(id)) { cancelled.add(id); await callback(); }
+    }
+  };
+  return { elements, calls, timers, events, listeners, firePending };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -193,4 +200,51 @@ test("热键注册失败显示中文错误，捕获中 Escape 取消而不隐藏
   uiCancel.events.keydown({ key: "Escape", preventDefault() {} });
   assert.equal(uiCancel.elements.get("error").hidden, true);
   assert.notEqual(uiCancel.calls.at(-1)?.command, "hide_window");
+});
+
+test("归档请求按编辑区当前文字归档、清空编辑区，并取消待执行的保存", async () => {
+  const ui = openDraft();
+  await settle();
+  const editor = ui.elements.get("editor");
+  editor.value = "刚输入还没保存";
+  editor.handlers.input();
+  await ui.listeners["archive-request"]();
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.calls.at(-1))), { command: "archive_draft", args: { text: "刚输入还没保存" } });
+  assert.equal(editor.value, "");
+  assert.equal(ui.elements.get("error").hidden, true);
+  await ui.firePending();
+  assert.equal(ui.calls.filter((c) => c.command === "save_text").length, 0);
+});
+
+test("归档失败时保留文字并显示中文错误", async () => {
+  const ui = openDraft({ failArchive: true });
+  await settle();
+  const editor = ui.elements.get("editor");
+  await ui.listeners["archive-request"]();
+  assert.equal(editor.value, "已有草稿");
+  assert.equal(ui.elements.get("error").hidden, false);
+  assert.equal(ui.elements.get("error").textContent, "归档失败，草稿已保留。归档文件夹不可用：D:\\Notes");
+});
+
+test("仅空白的草稿不归档、不清空，待保存照常执行", async () => {
+  const ui = openDraft();
+  await settle();
+  const editor = ui.elements.get("editor");
+  editor.value = " \n\t ";
+  editor.handlers.input();
+  await ui.listeners["archive-request"]();
+  assert.equal(editor.value, " \n\t ");
+  assert.equal(ui.calls.filter((c) => c.command === "archive_draft").length, 0);
+  await ui.firePending();
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.calls.at(-1))), { command: "save_text", args: { text: " \n\t " } });
+});
+
+test("归档期间继续输入的文字不会被清空", async () => {
+  const ui = openDraft();
+  await settle();
+  const editor = ui.elements.get("editor");
+  const pending = ui.listeners["archive-request"]();
+  editor.value = "已有草稿，又写了几个字";
+  await pending;
+  assert.equal(editor.value, "已有草稿，又写了几个字");
 });

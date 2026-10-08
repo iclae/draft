@@ -1,3 +1,4 @@
+mod archive;
 mod config;
 mod store;
 
@@ -10,13 +11,21 @@ use tauri::{
     AppHandle, Emitter, Manager, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
 
 use store::DraftState;
+
+struct ArchiveMenu {
+    set: MenuItem<tauri::Wry>,
+    reset: MenuItem<tauri::Wry>,
+}
 
 struct AppState {
     draft: Mutex<DraftState>,
     hotkey_set_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    archive_menu: Mutex<Option<ArchiveMenu>>,
 }
 
 fn store_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -31,6 +40,82 @@ fn persist(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
     store::save_to(&store_path(app)?, &draft)
+}
+
+fn resolve_archive_dir(app: &AppHandle, custom: &str) -> Result<archive::ArchiveDir, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("操作失败：{e}"))?;
+    Ok(archive::resolve(custom, &dir))
+}
+
+fn set_archive_menu(app: &AppHandle, custom: &str, failed: bool) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(guard) = state.archive_menu.lock() else {
+        return;
+    };
+    let Some(menu) = guard.as_ref() else {
+        return;
+    };
+    let _ = menu.set.set_text(archive::set_menu_label(custom, failed));
+    let _ = menu.reset.set_enabled(!custom.trim().is_empty());
+}
+
+fn current_archive_dir(app: &AppHandle) -> String {
+    app.state::<AppState>()
+        .draft
+        .lock()
+        .map(|draft| draft.archive_dir.clone())
+        .unwrap_or_default()
+}
+
+fn set_archive_dir(app: &AppHandle, dir: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
+    let mut next = draft.clone();
+    next.archive_dir = dir;
+    store::save_to(&store_path(app)?, &next)?;
+    *draft = next;
+    set_archive_menu(app, &draft.archive_dir, false);
+    Ok(())
+}
+
+fn change_archive_dir(app: &AppHandle, dir: String) {
+    if let Err(error) = set_archive_dir(app, dir) {
+        eprintln!("设置归档文件夹失败：{error}");
+        set_archive_menu(app, &current_archive_dir(app), true);
+    }
+}
+
+fn pick_archive_folder(app: &AppHandle) {
+    let handle = app.clone();
+    app.dialog().file().pick_folder(move |picked| {
+        let Some(picked) = picked else {
+            return;
+        };
+        match picked.into_path() {
+            Ok(path) => change_archive_dir(&handle, path.display().to_string()),
+            Err(error) => {
+                eprintln!("设置归档文件夹失败：{error}");
+                set_archive_menu(&handle, &current_archive_dir(&handle), true);
+            }
+        }
+    });
+}
+
+fn open_archive_folder(app: &AppHandle) {
+    let result = resolve_archive_dir(app, &current_archive_dir(app)).and_then(|target| {
+        let dir = target.prepare()?;
+        app.opener()
+            .open_path(dir.display().to_string(), None::<&str>)
+            .map_err(|e| format!("{e}"))
+    });
+    if let Err(error) = result {
+        eprintln!("打开归档文件夹失败：{error}");
+    }
 }
 
 fn toggle_window(app: &AppHandle) {
@@ -179,6 +264,31 @@ fn save_text(app: AppHandle, text: String) -> Result<(), String> {
     persist(&app)
 }
 
+// 先写归档再清空草稿：清空失败时可能留下重复归档，但不会丢文字。
+// 托盘触发时窗口可能是隐藏的，失败要先显示窗口，错误提示才看得到。
+#[tauri::command]
+fn archive_draft(app: AppHandle, text: String) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    archive_and_clear(&app, &text).map_err(|error| {
+        show_window(&app);
+        error
+    })
+}
+
+fn archive_and_clear(app: &AppHandle, text: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let mut draft = state.draft.lock().map_err(|e| format!("操作失败：{e}"))?;
+    let target = resolve_archive_dir(app, &draft.archive_dir)?;
+    archive::write_entry(target.prepare()?, &archive::timestamp_now(), text)?;
+    let mut next = draft.clone();
+    next.text.clear();
+    store::save_to(&store_path(app)?, &next)?;
+    *draft = next;
+    Ok(())
+}
+
 #[tauri::command]
 fn set_always_on_top(app: AppHandle, on: bool) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
@@ -248,11 +358,12 @@ fn begin_hotkey_capture(app: &AppHandle) {
 
 fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> tauri::Result<()> {
     let state = app.state::<AppState>();
-    let (on, hotkey_label) = {
+    let (on, hotkey_label, archive_custom) = {
         let draft = state.draft.lock().unwrap();
         (
             draft.autostart,
             hotkey_set_menu_label(&draft.global_shortcut, hotkey_failed),
+            draft.archive_dir.clone(),
         )
     };
     let autostart = CheckMenuItem::with_id(
@@ -274,8 +385,28 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
         true,
         None::<&str>,
     )?;
+    let archive_set = MenuItem::with_id(
+        app,
+        "tray-archive-set",
+        archive::set_menu_label(&archive_custom, false),
+        true,
+        None::<&str>,
+    )?;
+    let archive_reset = MenuItem::with_id(
+        app,
+        "tray-archive-reset",
+        "恢复默认归档文件夹",
+        !archive_custom.trim().is_empty(),
+        None::<&str>,
+    )?;
     let menu = MenuBuilder::new(app)
         .text("tray-show", "显示")
+        .separator()
+        .text("tray-archive", "归档并清空")
+        .text("tray-open-archive", "打开归档文件夹")
+        .item(&archive_set)
+        .item(&archive_reset)
+        .separator()
         .item(&autostart)
         .item(&hotkey_set)
         .text("tray-hotkey-clear", "清除召唤热键")
@@ -283,6 +414,10 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
         .text("tray-quit", "退出")
         .build()?;
     *app.state::<AppState>().hotkey_set_item.lock().unwrap() = Some(hotkey_set.clone());
+    *app.state::<AppState>().archive_menu.lock().unwrap() = Some(ArchiveMenu {
+        set: archive_set,
+        reset: archive_reset,
+    });
     let icon = app
         .default_window_icon()
         .cloned()
@@ -294,6 +429,12 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "tray-show" => show_window(app),
+            "tray-archive" => {
+                let _ = app.emit("archive-request", ());
+            }
+            "tray-open-archive" => open_archive_folder(app),
+            "tray-archive-set" => pick_archive_folder(app),
+            "tray-archive-reset" => change_archive_dir(app, String::new()),
             "tray-autostart" => {
                 let previous = app.state::<AppState>().draft.lock().unwrap().autostart;
                 match set_autostart(app.clone(), !previous) {
@@ -335,6 +476,8 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
 pub fn run() {
     tauri::Builder::default()
         .enable_macos_default_menu(false)
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -370,6 +513,7 @@ pub fn run() {
             app.manage(AppState {
                 draft: Mutex::new(draft),
                 hotkey_set_item: Mutex::new(None),
+                archive_menu: Mutex::new(None),
             });
             build_tray(app, autostart_error.is_some(), hotkey_error.is_some())?;
 
@@ -404,6 +548,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_draft,
             save_text,
+            archive_draft,
             set_always_on_top,
             hide_window,
             set_summon_hotkey
