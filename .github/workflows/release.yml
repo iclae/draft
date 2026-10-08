@@ -141,7 +141,7 @@ jobs:
           [ "$plist_min" = "12.0" ]
           region=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDevelopmentRegion' "$app/Contents/Info.plist")
           locales=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleLocalizations' "$app/Contents/Info.plist" | tr -d ' ' | tr '\n' ' ')
-          echo "CFBundleDevelopmentRegion：$region；CFBundleLocalizations：$locales"
+          echo "CFBundleDevelopmentRegion：${region}；CFBundleLocalizations：${locales}"
           [ "$region" = "zh_CN" ]
           [[ " $locales " == *" zh-Hans "* ]]
           for arch in x86_64 arm64; do
