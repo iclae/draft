@@ -135,6 +135,7 @@ async function archiveDraft() {
 
 listen("focus-editor", focusEditor);
 listen("archive-request", archiveDraft);
+listen("autostart-blocked", (event) => showError(event.payload));
 listen("hotkey-capture", () => {
   capturingHotkey = true;
   showError("请按下召唤热键，按 Escape 取消。");

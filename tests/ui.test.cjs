@@ -248,3 +248,12 @@ test("归档期间继续输入的文字不会被清空", async () => {
   await pending;
   assert.equal(editor.value, "已有草稿，又写了几个字");
 });
+
+test("从临时位置开启开机自启被拒绝时显示后端给的中文提示", async () => {
+  const ui = openDraft();
+  await settle();
+  const message = "当前从临时位置运行，无法开启开机自启。请把 draft 拖到「应用程序」后从那里重新打开。";
+  ui.listeners["autostart-blocked"]({ payload: message });
+  assert.equal(ui.elements.get("error").hidden, false);
+  assert.equal(ui.elements.get("error").textContent, message);
+});
