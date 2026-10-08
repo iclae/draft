@@ -1,6 +1,6 @@
 ---
 name: verify-draft
-description: 在 Windows 上通过 PowerShell 与 UI Automation 验证草稿的 Tauri 2 桌面窗、WebView2 和系统托盘；修改置顶、保存、隐藏、托盘显示或退出行为后使用。
+description: 在 Windows 上通过 PowerShell 与 UI Automation 验证草稿的 Tauri 2 桌面窗、WebView2 和系统托盘；修改置顶、保存、隐藏、托盘显示、归档或退出行为后使用。
 ---
 
 # 验证草稿
@@ -34,7 +34,7 @@ Get-ChildItem ".\.cursor\skills\verify-draft\artifacts\$r"
 
 助手实际启动 `npm start` → `tauri dev`（`npm run dev` 等价），180 秒内等待本 run 的 `src-tauri\target\debug\draft.exe`、唯一「草稿」窗口可见及置顶按钮启用。首次 Rust 编译超过超时会清理本 run，保留日志；编译完成后用新 RunId 重试。`npm run smoke` / `DRAFT_SMOKE=1` 只做可见后退出；不能验证交互，launch 遇到后者拒绝执行。不打包、不签名。
 
-launch 在启动前备份 `%APPDATA%\com.iclae.draft\scratch.json` 的原始字节或记录文件不存在。不覆盖、不预置用户草稿，不修改全局 APPDATA。启动会按应用现有偏好恢复自启注册；此 skill 的五条主路径不切换自启、不验证真实登录启动。
+launch 在启动前备份 `%APPDATA%\com.iclae.draft\scratch.json` 的原始字节或记录文件不存在。不覆盖、不预置用户草稿，不修改全局 APPDATA。启动会按应用现有偏好恢复自启注册；此 skill 的五条主路径不切换自启、不验证真实登录启动，也不覆盖归档；归档另见 [archive](features/archive.md)。
 
 ## Doctor
 
@@ -59,11 +59,19 @@ launch 和每次 drive 都检查外部 draft/tauri 实例；发现我们未启�
 & $h -Action drive -RunId $r -Step hotkey-set -Shortcut "CommandOrControl+Shift+D"
 & $h -Action drive -RunId $r -Step hotkey-press
 & $h -Action drive -RunId $r -Step hotkey-clear
+$custom = [System.IO.Path]::GetFullPath(".\.cursor\skills\verify-draft\artifacts\$r\archive-custom")
+& $h -Action drive -RunId $r -Step save-text
+& $h -Action drive -RunId $r -Step archive-clear
+& $h -Action drive -RunId $r -Step archive-open
+& $h -Action drive -RunId $r -Step archive-set -ArchiveDir $custom
+& $h -Action drive -RunId $r -Step save-text
+& $h -Action drive -RunId $r -Step archive-unavailable
+& $h -Action drive -RunId $r -Step archive-reset
 ```
 
 先确认窗口名与本 run PID，再从窗口 UIA 树优先匹配 `alwaysOnTop` / `editor`；WebView2 未暴露 HTML id 时匹配无障碍名称「置顶」「取消置顶」「草稿内容」。匹配必须唯一、可见且启用。使用 UIA 边界中心点击，不写固定屏幕坐标；保存通过编辑器聚焦、Ctrl+A、剪贴板粘贴触发真实输入并恢复原剪贴板。没有内部 setter、文件注入或测试端点。
 
-托盘按 Explorer 中唯一「草稿」tooltip 匹配，必要时展开中英文「显示隐藏的图标」按钮；左右键均为真实鼠标事件。右键菜单项必须属于本 run app PID，名称为「显示」「开机自启」「设置召唤热键」（已设置时带当前组合，如「设置召唤热键（Ctrl+Shift+D）」）「清除召唤热键」「退出」。未暴露名称、同名不唯一或焦点受阻则记录失败，不能猜坐标或改用应用内部 show/hide API。
+托盘按 Explorer 中唯一「草稿」tooltip 匹配，必要时展开中英文「显示隐藏的图标」按钮；左右键均为真实鼠标事件。右键菜单项必须属于本 run app PID，名称为「显示」「归档并清空」「打开归档文件夹」「设置归档文件夹…」（带当前目录，默认为「设置归档文件夹…（默认）」，自定义路径超过 36 字符从中间用「…」截短）「恢复默认归档文件夹」（默认目录时置灰）「开机自启」「设置召唤热键」（已设置时带当前组合，如「设置召唤热键（Ctrl+Shift+D）」）「清除召唤热键」「退出」。未暴露名称、同名不唯一或焦点受阻则记录失败，不能猜坐标或改用应用内部 show/hide API。
 
 置顶视觉标准：`aria-pressed=true` → 竖实心钉 `pin-fill`、正常文字色；false → 斜实心钉 `pin-angle-fill`、淡色；按钮 `border: 0`。每次 `pin-toggle` 验证无障碍名称、原生 `WS_EX_TOPMOST` 和 `scratch.json.alwaysOnTop` 同步，截图检查形状、颜色与边框。连续执行两次覆盖开启/关闭。UIA 不保证暴露原始 HTML `aria-pressed`，有 TogglePattern 才记录 toggle；缺失时报告「原始 aria-pressed 未直接读取」，不能把名称或 JSON 冒充 DOM 属性证明。源代码映射可读 `src/index.html`、`src/main.js` 和 `src/styles.css`，配合 `npm test`，但不替代截图观察。
 
@@ -90,9 +98,9 @@ launch 和每次 drive 都检查外部 draft/tauri 实例；发现我们未启�
 Get-ChildItem ".\.cursor\skills\verify-draft\artifacts\$r"
 ```
 
-先停止本 run 监控，补记仍属于已记录父进程的子树，然后逐一核对 PID、创建时间、可执行路径，只停止本 run 的 PID 树（npm/tauri/WebView2 与助手启动器）。不按进程名批量终止；PID 被其他进程复用则跳过。确认本 run 无存活进程后，`-RestoreScratch` 才恢复原字节；原本无文件则删除本轮产生的 scratch.json。若出现外部实例，拒绝恢复共享数据。省略该开关会保留本轮草稿，适合检查后继续使用。
+先停止本 run 监控，补记仍属于已记录父进程的子树，然后逐一核对 PID、创建时间、可执行路径，只停止本 run 的 PID 树（npm/tauri/WebView2 与助手启动器）。不按进程名批量终止；PID 被其他进程复用则跳过。确认本 run 无存活进程后，`-RestoreScratch` 才恢复原字节；原本无文件则删除本轮产生的 scratch.json。随后只删除 `run.json` 的 `archives` 里记录的本 run 归档文件，且仅当文件仍存在、SHA256 与记录一致；其他文件、默认归档目录和本 run 内的自定义归档目录都保留，自定义目录作为证据。若出现外部实例，拒绝恢复共享数据。省略该开关会保留本轮草稿，适合检查后继续使用。
 
-cleanup 可重复调用；只删除监控停止标记（下一次同 run 重启时）或已授权恢复的 scratch.json，永不删除 artifacts、截图、日志、原始备份和账本。`restart` 通过托盘退出再停止本 run 的旧开发进程，沿用原备份启动新 session，不改原始恢复基线。cleanup 不操作自启注册；如果另行手动切换过自启，先通过托盘恢复原勾选再退出，不能仅恢复 JSON。
+cleanup 可重复调用；只删除监控停止标记（下一次同 run 重启时）、已授权恢复的 scratch.json 和上述已记录且哈希一致的归档文件，永不删除 artifacts、截图、日志、原始备份和账本。`restart` 通过托盘退出再停止本 run 的旧开发进程，沿用原备份启动新 session，不改原始恢复基线。cleanup 不操作自启注册；如果另行手动切换过自启，先通过托盘恢复原勾选再退出，不能仅恢复 JSON。
 
 ## Helpers
 
@@ -108,7 +116,7 @@ powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File .\.
 
 顺序执行并检查每条退出码，任一步失败仍执行末尾 cleanup。交互 Windows PowerShell 默认 STA；从其他宿主调用必须用上述 `powershell.exe -STA`。
 
-`control.ps1` 支持 launch / doctor / drive / evidence / cleanup；drive 支持 `tray-left`、`tray-menu`、`tray-show`、`minimize`、`pin-toggle`、`save-text`、`restart`、`hide-escape`、`hide-close`、`legacy-hotkey`、`hotkey-set`、`hotkey-press`、`hotkey-conflict`、`hotkey-clear`、`tray-quit`。语法检查入口为 `scripts/check-syntax.ps1`：
+`control.ps1` 支持 launch / doctor / drive / evidence / cleanup；drive 支持 `tray-left`、`tray-menu`、`tray-show`、`minimize`、`pin-toggle`、`save-text`、`restart`、`hide-escape`、`hide-close`、`legacy-hotkey`、`hotkey-set`、`hotkey-press`、`hotkey-conflict`、`hotkey-clear`、`archive-clear`、`archive-open`、`archive-set`、`archive-reset`、`archive-unavailable`、`tray-quit`。`archive-set` 需要 `-ArchiveDir`，路径必须在本 run 的 artifacts 目录内，否则拒绝。语法检查入口为 `scripts/check-syntax.ps1`：
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\.cursor\skills\verify-draft\scripts\check-syntax.ps1

@@ -8,7 +8,7 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "tauri": "tauri",
-    "test": "node tests/ui.test.cjs && cargo test --manifest-path src-tauri/Cargo.toml",
+    "test": "node scripts/sync-verify-draft-mirrors.cjs --check && node tests/ui.test.cjs && cargo test --manifest-path src-tauri/Cargo.toml",
     "smoke": "DRAFT_SMOKE=1 tauri dev"
   },
   "devDependencies": {
