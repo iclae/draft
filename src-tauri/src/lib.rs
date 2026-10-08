@@ -147,15 +147,76 @@ fn show_window(app: &AppHandle) {
     let _ = window.emit("focus-editor", ());
 }
 
-fn display_shortcut(chord: &str) -> String {
-    chord
-        .replace("CommandOrControl", "Ctrl")
-        .replace("Command", "Cmd")
-        .replace("Control", "Ctrl")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShortcutPlatform {
+    /// macOS：Apple 菜单风格，修饰键符号按 ⌃⌥⇧⌘ 排序，不用加号，例如 ⇧⌘D。
+    Mac,
+    /// Windows/Linux：加号连接，例如 Ctrl+Shift+D。
+    Other,
+}
+
+const CURRENT_SHORTCUT_PLATFORM: ShortcutPlatform = if cfg!(target_os = "macos") {
+    ShortcutPlatform::Mac
+} else {
+    ShortcutPlatform::Other
+};
+
+/// 把保存的组合（如 `CommandOrControl+Shift+D`）转成菜单里显示的文字；只影响显示，不改保存格式。
+fn display_shortcut(chord: &str, platform: ShortcutPlatform) -> String {
+    match platform {
+        ShortcutPlatform::Other => chord
+            .replace("CommandOrControl", "Ctrl")
+            .replace("Command", "Cmd")
+            .replace("Control", "Ctrl"),
+        ShortcutPlatform::Mac => mac_shortcut_label(chord),
+    }
+}
+
+fn mac_shortcut_label(chord: &str) -> String {
+    let (mut ctrl, mut alt, mut shift, mut cmd) = (false, false, false, false);
+    let mut keys = Vec::new();
+    for part in chord.split('+').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.to_ascii_lowercase().as_str() {
+            "commandorcontrol" | "commandorctrl" | "cmdorctrl" | "cmdorcontrol" | "command"
+            | "cmd" | "super" | "meta" => cmd = true,
+            "shift" => shift = true,
+            "alt" | "option" => alt = true,
+            "control" | "ctrl" => ctrl = true,
+            _ => keys.push(mac_key_label(part)),
+        }
+    }
+    let mut label = String::new();
+    for (on, symbol) in [(ctrl, "⌃"), (alt, "⌥"), (shift, "⇧"), (cmd, "⌘")] {
+        if on {
+            label.push_str(symbol);
+        }
+    }
+    label.push_str(&keys.join(""));
+    label
+}
+
+fn mac_key_label(key: &str) -> String {
+    match key {
+        "Enter" | "Return" => "↩",
+        "Tab" => "⇥",
+        "Backspace" => "⌫",
+        "Delete" => "⌦",
+        "Up" | "ArrowUp" => "↑",
+        "Down" | "ArrowDown" => "↓",
+        "Left" | "ArrowLeft" => "←",
+        "Right" | "ArrowRight" => "→",
+        "Escape" | "Esc" => "⎋",
+        other => return other.to_string(),
+    }
+    .to_string()
 }
 
 fn hotkey_set_menu_label(chord: &str, failed: bool) -> String {
-    let display = display_shortcut(chord);
+    hotkey_set_menu_label_for(chord, failed, CURRENT_SHORTCUT_PLATFORM)
+}
+
+fn hotkey_set_menu_label_for(chord: &str, failed: bool, platform: ShortcutPlatform) -> String {
+    let display = display_shortcut(chord, platform);
     if failed {
         if display.is_empty() {
             "设置召唤热键（注册失败，请重试）".into()
@@ -628,16 +689,17 @@ pub fn run() {
 #[cfg(test)]
 mod hotkey_label_tests {
     use super::*;
+    use ShortcutPlatform::{Mac, Other};
 
     #[test]
     fn empty_menu_is_plain_set_label() {
-        assert_eq!(hotkey_set_menu_label("", false), "设置召唤热键");
+        assert_eq!(hotkey_set_menu_label_for("", false, ShortcutPlatform::Other), "设置召唤热键");
     }
 
     #[test]
     fn set_menu_includes_readable_chord() {
         assert_eq!(
-            hotkey_set_menu_label("CommandOrControl+Shift+D", false),
+            hotkey_set_menu_label_for("CommandOrControl+Shift+D", false, ShortcutPlatform::Other),
             "设置召唤热键（Ctrl+Shift+D）"
         );
     }
@@ -645,12 +707,53 @@ mod hotkey_label_tests {
     #[test]
     fn failed_menu_keeps_chinese_and_previous_chord() {
         assert_eq!(
-            hotkey_set_menu_label("CommandOrControl+Shift+D", true),
+            hotkey_set_menu_label_for("CommandOrControl+Shift+D", true, ShortcutPlatform::Other),
             "设置召唤热键（Ctrl+Shift+D）（注册失败，请重试）"
         );
         assert_eq!(
-            hotkey_set_menu_label("", true),
+            hotkey_set_menu_label_for("", true, ShortcutPlatform::Other),
             "设置召唤热键（注册失败，请重试）"
         );
+    }
+
+
+    #[test]
+    fn windows_labels_keep_plus_style() {
+        assert_eq!(display_shortcut("CommandOrControl+Shift+D", Other), "Ctrl+Shift+D");
+        assert_eq!(display_shortcut("Alt+Z", Other), "Alt+Z");
+        assert_eq!(display_shortcut("Control+Alt+Space", Other), "Ctrl+Alt+Space");
+        assert_eq!(display_shortcut("", Other), "");
+    }
+
+    #[test]
+    fn mac_labels_use_symbols_in_apple_order() {
+        assert_eq!(display_shortcut("CommandOrControl+Shift+D", Mac), "⇧⌘D");
+        assert_eq!(display_shortcut("Alt+Z", Mac), "⌥Z");
+        assert_eq!(display_shortcut("Shift+Alt+CommandOrControl+K", Mac), "⌥⇧⌘K");
+        assert_eq!(display_shortcut("Command+Control+Option+Shift+1", Mac), "⌃⌥⇧⌘1");
+        assert_eq!(display_shortcut("Super+F5", Mac), "⌘F5");
+        assert_eq!(display_shortcut("Ctrl+Space", Mac), "⌃Space");
+        assert_eq!(display_shortcut("F13", Mac), "F13");
+        assert_eq!(display_shortcut("CommandOrControl+Up", Mac), "⌘↑");
+        assert_eq!(display_shortcut("", Mac), "");
+    }
+
+    #[test]
+    fn mac_menu_label_wraps_symbols() {
+        assert_eq!(
+            hotkey_set_menu_label_for("CommandOrControl+Shift+D", false, Mac),
+            "设置召唤热键（⇧⌘D）"
+        );
+        assert_eq!(hotkey_set_menu_label_for("Alt+Z", false, Mac), "设置召唤热键（⌥Z）");
+        assert_eq!(
+            hotkey_set_menu_label_for("Alt+Z", true, Mac),
+            "设置召唤热键（⌥Z）（注册失败，请重试）"
+        );
+        assert_eq!(hotkey_set_menu_label_for("", false, Mac), "设置召唤热键");
+    }
+
+    #[test]
+    fn current_platform_matches_target() {
+        assert_eq!(CURRENT_SHORTCUT_PLATFORM == Mac, cfg!(target_os = "macos"));
     }
 }
