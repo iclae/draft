@@ -257,3 +257,17 @@ test("从临时位置开启开机自启被拒绝时显示后端给的中文提�
   assert.equal(ui.elements.get("error").hidden, false);
   assert.equal(ui.elements.get("error").textContent, message);
 });
+
+test("编辑区的剪切/拷贝/粘贴/撤销/重做/全选快捷键不被前端拦截", async () => {
+  const ui = openDraft();
+  await settle();
+  const before = ui.calls.length;
+  for (const key of ["x", "c", "v", "z", "Z", "y", "a"]) {
+    for (const mods of [{ metaKey: true }, { ctrlKey: true }, { metaKey: true, shiftKey: true }, { ctrlKey: true, shiftKey: true }]) {
+      let prevented = false;
+      ui.events.keydown({ key, ...mods, preventDefault() { prevented = true; } });
+      assert.equal(prevented, false, `${JSON.stringify(mods)}+${key} 被 preventDefault`);
+    }
+  }
+  assert.equal(ui.calls.length, before);
+});
