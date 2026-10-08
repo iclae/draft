@@ -2,6 +2,30 @@
 
 简洁的桌面草稿应用：一个浮动输入面，支持置顶和本地保存，可选托盘配置的召唤热键，不同步到云端。使用 Tauri 2 与原生 HTML/CSS/JS，无界面框架。
 
+## 安装
+
+从 [Releases](https://github.com/iclae/draft/releases) 下载最新版本。安装包**未签名、未公证**，首次打开系统会拦截，需要手动放行一次。
+
+| 系统 | 文件 | 说明 |
+| --- | --- | --- |
+| macOS 12+（Intel 与 Apple Silicon 通用） | `draft_<版本>_universal.dmg` | 打开 dmg，把 `draft.app` 拖到「应用程序」。 |
+| Windows 10/11 x64 | `draft_<版本>_x64-setup.exe`（推荐） | 当前用户安装到 `%LOCALAPPDATA%\draft`，不需要管理员权限。 |
+| Windows 10/11 x64 | `draft_<版本>_x64_en-US.msi` | 为所有用户安装到 `C:\Program Files\draft`，需要管理员权限。两种安装包选一种即可。 |
+
+**macOS 首次打开**：先把 `draft.app` 拖进「应用程序」，再在「应用程序」里**右键（或按住 Control 点按）`draft` →「打开」→ 在弹窗里点「打开」**。之后直接双击即可。若提示「已损坏」或右键仍打不开，在终端执行：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/draft.app
+```
+
+不要直接在 dmg 里或「下载」文件夹里运行：未放行的应用会被系统随机挪到临时路径运行（App Translocation），重启后路径失效。应用检测到从这类临时位置（路径含 `/AppTranslocation/`，或在 `/Volumes/<卷>/draft.app`）运行时，托盘「开机自启」不会开启，窗口提示「当前从临时位置运行，无法开启开机自启。请把 draft 拖到「应用程序」后从那里重新打开。」。从「应用程序」正常打开时，若已开启的自启项指向别的路径（例如之前从临时位置注册的），启动时会自动改指向当前位置。
+
+**Windows 首次运行**：SmartScreen 显示「Windows 已保护你的电脑」时，点「更多信息」→「仍要运行」。
+
+应用启动后只显示草稿小窗和托盘图标（macOS 在菜单栏），关窗不会退出，退出请用托盘右键「退出」。
+
+**卸载**：先在托盘菜单关闭「开机自启」再卸载，否则会留下指向旧路径的自启项（macOS `~/Library/LaunchAgents/draft.plist`，Windows 注册表 `Run` 下的 `draft`）。macOS 把 `/Applications/draft.app` 移到废纸篓；Windows 在「设置 → 应用」里卸载。草稿与归档在应用数据目录（见下文），卸载不会删除。
+
 ## 运行
 
 需要 Node.js 20+、Rust stable（建议 1.90+），以及 macOS 12+、Windows 10/11 或带 WebKitGTK 4.1 的 Linux 桌面。
@@ -66,11 +90,43 @@ npm start
 
 ## 自启与平台注意
 
-自启指**用户登录后启动**，不是登录前开机启动。真实登录验证应使用安装在固定路径的应用：开启后退出、注销再登录检查启动；关闭后重复检查不启动。开发模式注册的是开发可执行文件，移动或删除前应关闭自启。本次不交付打包或签名产物。
+自启指**用户登录后启动**，不是登录前开机启动。真实登录验证应使用安装在固定路径的应用：开启后退出、注销再登录检查启动；关闭后重复检查不启动。开发模式注册的是开发可执行文件，移动或删除前应关闭自启。安装包注册的是安装位置的可执行文件（macOS `/Applications/draft.app/Contents/MacOS/draft`，Windows 安装目录下的 `draft.exe`），移动应用或从开发版切到安装版后，在托盘里关闭再开启一次「开机自启」即可更新路径。
 
-- **macOS 12+**：保持最低版本 12.0。自启插件固定为 2.5.1，使用 LaunchAgent，注册文件为 `~/Library/LaunchAgents/draft.plist`，不依赖 macOS 13+ 的 SMAppService。系统策略可能阻止后台启动。
+- **macOS 12+**：保持最低版本 12.0。自启插件固定为 2.5.1，使用 LaunchAgent，注册文件为 `~/Library/LaunchAgents/draft.plist`，不依赖 macOS 13+ 的 SMAppService。安装包通过 `src-tauri/Info.plist` 声明中文本地化（`CFBundleDevelopmentRegion` 为 `zh_CN`，`CFBundleLocalizations` 含 `zh-Hans`），系统文件夹选择器等原生面板随系统语言显示中文。从临时位置运行时拒绝开启自启，且不改写已有注册；从固定位置启动时，若注册的路径与当前可执行文件不同会重新注册。系统策略可能阻止后台启动。
 - **Windows**：检查 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `draft` 项；提权运行时也检查 `HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`。开启和关闭应使用相同权限。任务管理器或管理员策略可能影响登录启动；全屏独占程序和部分提权窗口可能影响置顶。
 - **Linux**：自启注册通常位于 `~/.config/autostart/draft.desktop`。需要支持 XDG 自启的桌面会话。托盘需要 AppIndicator 库及支持的面板或扩展；Tauri 在 Linux 不提供托盘点击事件，也不支持关闭左键菜单，因此需右键选择「显示」。Wayland 可能限制置顶，X11 更适合验证。无头冒烟测试不能证明真实托盘图标可见或登录后启动。
+
+## 打包与发布
+
+安装包由 GitHub Actions 工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml) 构建，使用 [tauri-action](https://github.com/tauri-apps/tauri-action)：
+
+- macOS：`macos-latest` 上构建 `--target universal-apple-darwin`，产出 `draft_<版本>_universal.dmg`。最低系统版本 12.0（`bundle.macOS.minimumSystemVersion` 与 `MACOSX_DEPLOYMENT_TARGET`），只做 ad-hoc 签名（`signingIdentity: "-"`），工作流会检查两个架构、`LSMinimumSystemVersion` 与 `minos` 都是 12.0。
+- Windows：`windows-latest` 上产出 NSIS `draft_<版本>_x64-setup.exe` 和 `draft_<版本>_x64_en-US.msi`，未签名。
+- 构建前在 Ubuntu 上跑 `npm test`（含 Rust 测试，所以先装 GTK/WebKitGTK 依赖）。PR 和 `master` 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 只跑 `npm test`。
+- 不做 Developer ID 签名、公证、SmartScreen 信誉或自动更新。
+
+**只构建、不发布**：在 Actions 页面选 `release` →「Run workflow」，或
+
+```bash
+gh workflow run release.yml --ref <分支>
+```
+
+安装包作为该次运行的 artifacts 下载，不创建 Release。
+
+**发布新版本**：
+
+1. （首个版本 `v0.1.0` 跳过此步，三处已是 `0.1.0`。）同时修改三处版本号：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`（例如 `0.1.1`），运行 `npm test`（会检查三处一致，并更新 `Cargo.lock`），提交并合入 `master`。
+2. 在 `master` 上打与版本号一致的标签并推送：
+
+   ```bash
+   git switch master && git pull
+   git tag v0.1.1
+   git push origin v0.1.1
+   ```
+
+3. 工作流先检查标签等于 `v` + 版本号，再跑测试、创建草稿 Release、两端构建并上传安装包；两端都成功后自动把 Release 改为正式发布。任一端失败时 Release 保持草稿，修好后可在 Actions 里「Re-run failed jobs」，会复用同一个草稿。
+
+本地也可以在对应系统上运行 `npm run build`，产物在 `src-tauri/target/release/bundle/`（macOS universal 用 `npm run build -- --target universal-apple-darwin`，产物在 `src-tauri/target/universal-apple-darwin/release/bundle/`）。
 
 ## 图标来源与许可
 

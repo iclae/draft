@@ -1,5 +1,6 @@
 mod archive;
 mod config;
+mod launch_location;
 mod store;
 
 use std::sync::Mutex;
@@ -92,7 +93,11 @@ fn change_archive_dir(app: &AppHandle, dir: String) {
 
 fn pick_archive_folder(app: &AppHandle) {
     let handle = app.clone();
-    app.dialog().file().pick_folder(move |picked| {
+    let dialog = app.dialog().file();
+    // macOS 的 NSOpenPanel 默认没有说明文字；Windows 保持系统默认标题。
+    #[cfg(target_os = "macos")]
+    let dialog = dialog.set_title("选择归档文件夹");
+    dialog.pick_folder(move |picked| {
         let Some(picked) = picked else {
             return;
         };
@@ -304,14 +309,61 @@ fn set_always_on_top(app: AppHandle, on: bool) -> Result<(), String> {
     persist(&app)
 }
 
+/// macOS 从临时位置（App Translocation 或 dmg）运行时返回拒绝开启开机自启的提示；其他平台总是 None。
+fn autostart_blocked_reason() -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        let exe = std::env::current_exe().ok()?;
+        let canonical = exe.canonicalize().unwrap_or_else(|_| exe.clone());
+        [exe, canonical]
+            .iter()
+            .any(|path| launch_location::temporary_location(&path.to_string_lossy()).is_some())
+            .then_some(launch_location::TEMPORARY_LOCATION_MESSAGE)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// macOS 已注册的 LaunchAgent 是否指向别的路径（例如之前从临时位置注册，或应用被移动过）。
+/// tauri-plugin-autostart 2.5.1 / auto-launch 0.5 写入 `~/Library/LaunchAgents/<应用名>.plist`，
+/// 程序路径为规范化后的 current_exe；enable() 会整份重写该文件，所以过期时再 enable 一次即可修正。
+#[cfg(target_os = "macos")]
+fn launch_agent_is_stale(app: &AppHandle) -> bool {
+    let Some(home) = std::env::var_os("HOME") else {
+        return false;
+    };
+    let Ok(current) = std::env::current_exe().and_then(|exe| exe.canonicalize()) else {
+        return false;
+    };
+    let plist = std::path::Path::new(&home)
+        .join("Library/LaunchAgents")
+        .join(format!("{}.plist", app.package_info().name));
+    let registered = std::fs::read_to_string(plist)
+        .ok()
+        .and_then(|content| launch_location::launch_agent_program(&content));
+    launch_location::launch_agent_needs_update(registered.as_deref(), &current.to_string_lossy())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn launch_agent_is_stale(_app: &AppHandle) -> bool {
+    false
+}
+
 fn apply_autostart(app: &AppHandle, on: bool) -> Result<(), String> {
     let manager = app.autolaunch();
-    if manager.is_enabled().map_err(|e| format!("操作失败：{e}"))? != on {
-        if on {
-            manager.enable().map_err(|e| format!("操作失败：{e}"))?;
-        } else {
-            manager.disable().map_err(|e| format!("操作失败：{e}"))?;
+    let enabled = manager.is_enabled().map_err(|e| format!("操作失败：{e}"))?;
+    if on {
+        if let Some(reason) = autostart_blocked_reason() {
+            // 从临时位置运行：已有注册保持原样，不改写成临时路径；没有注册则拒绝开启。
+            return if enabled { Ok(()) } else { Err(reason.to_string()) };
         }
+        if !enabled || launch_agent_is_stale(app) {
+            manager.enable().map_err(|e| format!("操作失败：{e}"))?;
+        }
+    } else if enabled {
+        manager.disable().map_err(|e| format!("操作失败：{e}"))?;
     }
     Ok(())
 }
@@ -437,6 +489,17 @@ fn build_tray(app: &tauri::App, autostart_failed: bool, hotkey_failed: bool) -> 
             "tray-archive-reset" => change_archive_dir(app, String::new()),
             "tray-autostart" => {
                 let previous = app.state::<AppState>().draft.lock().unwrap().autostart;
+                if !previous {
+                    if let Some(reason) = autostart_blocked_reason() {
+                        // 不注册临时路径：保持未勾选，弹出窗口说明原因。
+                        let _ = autostart.set_checked(false);
+                        let _ = autostart.set_text("开机自启");
+                        show_window(app);
+                        let _ = app.emit("autostart-blocked", reason);
+                        eprintln!("开机自启未开启：{reason}");
+                        return;
+                    }
+                }
                 match set_autostart(app.clone(), !previous) {
                     Ok(()) => {
                         let _ = autostart.set_checked(!previous);
