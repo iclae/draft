@@ -3,6 +3,8 @@
 pub const FONT_SIZE_STEPS: [u16; 10] = [12, 13, 14, 15, 16, 18, 20, 24, 28, 32];
 /// 与 styles.css 中 `#editor` 原来的 15px 一致。
 pub const FONT_SIZE_DEFAULT: u16 = 15;
+pub const FONT_SIZE_MIN: u16 = FONT_SIZE_STEPS[0];
+pub const FONT_SIZE_MAX: u16 = FONT_SIZE_STEPS[FONT_SIZE_STEPS.len() - 1];
 
 /// 离 `v` 最近的档位下标；与两侧距离相同时取较小的一档。
 fn nearest_index(v: u16) -> usize {
@@ -26,6 +28,10 @@ pub fn step_font_size(current: u16, delta: i8) -> u16 {
     FONT_SIZE_STEPS[index as usize]
 }
 
+pub fn menu_label(size: u16) -> String {
+    format!("字体大小（{size}）")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -34,6 +40,7 @@ mod tests {
     fn default_is_a_step() {
         assert!(FONT_SIZE_STEPS.contains(&FONT_SIZE_DEFAULT));
         assert!(FONT_SIZE_STEPS.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!((FONT_SIZE_MIN, FONT_SIZE_MAX), (12, 32));
     }
 
     #[test]
@@ -78,5 +85,11 @@ mod tests {
         assert_eq!(normalize_font_size(11), 12);
         assert_eq!(normalize_font_size(33), 32);
         assert_eq!(normalize_font_size(u16::MAX), 32);
+    }
+
+    #[test]
+    fn menu_label_shows_px() {
+        assert_eq!(menu_label(15), "字体大小（15）");
+        assert_eq!(menu_label(32), "字体大小（32）");
     }
 }
