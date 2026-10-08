@@ -69,6 +69,10 @@ say "使用 $(rustc --version)（$(command -v rustc)）"
 export CARGO_NET_OFFLINE=true
 export MACOSX_DEPLOYMENT_TARGET=12.0
 export COPYFILE_DISABLE=1
+# 和 GitHub Actions 一样设 CI=true：Tauri 会给 bundle_dmg.sh 加 --skip-jenkins，跳过驱动 Finder
+# 排版 dmg 窗口的 AppleScript（无人值守时会卡住或失败），产出与原 CI 相同的 dmg。
+export CI=true
+rm -f src-tauri/target/universal-apple-darwin/release/bundle/macos/rw.*.dmg
 say "构建 universal-apple-darwin"
 start=$(date +%s)
 node_modules/.bin/tauri build --target universal-apple-darwin --bundles app,dmg
