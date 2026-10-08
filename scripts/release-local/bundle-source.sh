@@ -8,7 +8,7 @@
 #
 # 用法：scripts/release-local/bundle-source.sh [--out 目录] [--with-rust]
 #        [--rust-host x86_64-apple-darwin|aarch64-apple-darwin] [--allow-dirty]
-# 产物：<目录>/draft-src-<版本>-<短提交号>.tar.gz（默认目录 dist/release-local）
+# 产物：<目录>/draft-src-<版本>-<短提交号>.tar.xz（默认目录 dist/release-local）
 source "$(dirname "$0")/common.sh"
 
 OUT="$REPO_ROOT/dist/release-local"
@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-need git; need cargo; need npm; need curl
+need git; need cargo; need npm; need curl; need xz
 cd "$REPO_ROOT"
 node scripts/check-version.cjs
 if [ "$ALLOW_DIRTY" = 0 ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -84,11 +84,12 @@ if [ "$WITH_RUST" = 1 ]; then
 fi
 
 say "打包"
-tar -czf "$OUT/$NAME.tar.gz" -C "$WORK" "$NAME"
-echo "$OUT/$NAME.tar.gz ($(du -h "$OUT/$NAME.tar.gz" | cut -f1))"
+# xz 比 gzip 小三成多（不带 Rust 时约 70 MB），macOS 自带的 tar 能直接解
+tar -cf - -C "$WORK" "$NAME" | xz -T0 -6 > "$OUT/$NAME.tar.xz"
+echo "$OUT/$NAME.tar.xz ($(du -h "$OUT/$NAME.tar.xz" | cut -f1))"
 if [ "$WITH_RUST" = 1 ]; then
   echo "已附带 Rust $RUST_VERSION 工具链"
 else
   echo "未附带 Rust 工具链：Mac 上需已缓存 Rust $RUST_VERSION（首次或升级 rust-version 后请加 --with-rust 重新打包）"
 fi
-echo "拷到 Mac 后：tar -xzf $NAME.tar.gz && $NAME/scripts/release-local/build-mac.sh"
+echo "拷到 Mac 后：tar -xf $NAME.tar.xz && $NAME/scripts/release-local/build-mac.sh"
