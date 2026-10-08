@@ -93,7 +93,11 @@ fn change_archive_dir(app: &AppHandle, dir: String) {
 
 fn pick_archive_folder(app: &AppHandle) {
     let handle = app.clone();
-    app.dialog().file().pick_folder(move |picked| {
+    let dialog = app.dialog().file();
+    // macOS 的 NSOpenPanel 默认没有说明文字；Windows 保持系统默认标题。
+    #[cfg(target_os = "macos")]
+    let dialog = dialog.set_title("选择归档文件夹");
+    dialog.pick_folder(move |picked| {
         let Some(picked) = picked else {
             return;
         };

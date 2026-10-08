@@ -139,6 +139,11 @@ jobs:
           plist_min=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")
           echo "LSMinimumSystemVersion：$plist_min"
           [ "$plist_min" = "12.0" ]
+          region=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDevelopmentRegion' "$app/Contents/Info.plist")
+          locales=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleLocalizations' "$app/Contents/Info.plist" | tr -d ' ' | tr '\n' ' ')
+          echo "CFBundleDevelopmentRegion：$region；CFBundleLocalizations：$locales"
+          [ "$region" = "zh_CN" ]
+          [[ " $locales " == *" zh-Hans "* ]]
           for arch in x86_64 arm64; do
             minos=$(otool -arch "$arch" -l "$bin" | awk '/LC_BUILD_VERSION/{f=1} f && $1 == "minos" {print $2; exit}')
             echo "$arch minos：$minos"

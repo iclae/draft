@@ -92,7 +92,7 @@ npm start
 
 自启指**用户登录后启动**，不是登录前开机启动。真实登录验证应使用安装在固定路径的应用：开启后退出、注销再登录检查启动；关闭后重复检查不启动。开发模式注册的是开发可执行文件，移动或删除前应关闭自启。安装包注册的是安装位置的可执行文件（macOS `/Applications/draft.app/Contents/MacOS/draft`，Windows 安装目录下的 `draft.exe`），移动应用或从开发版切到安装版后，在托盘里关闭再开启一次「开机自启」即可更新路径。
 
-- **macOS 12+**：保持最低版本 12.0。自启插件固定为 2.5.1，使用 LaunchAgent，注册文件为 `~/Library/LaunchAgents/draft.plist`，不依赖 macOS 13+ 的 SMAppService。从临时位置运行时拒绝开启自启，且不改写已有注册；从固定位置启动时，若注册的路径与当前可执行文件不同会重新注册。系统策略可能阻止后台启动。
+- **macOS 12+**：保持最低版本 12.0。自启插件固定为 2.5.1，使用 LaunchAgent，注册文件为 `~/Library/LaunchAgents/draft.plist`，不依赖 macOS 13+ 的 SMAppService。安装包通过 `src-tauri/Info.plist` 声明中文本地化（`CFBundleDevelopmentRegion` 为 `zh_CN`，`CFBundleLocalizations` 含 `zh-Hans`），系统文件夹选择器等原生面板随系统语言显示中文。从临时位置运行时拒绝开启自启，且不改写已有注册；从固定位置启动时，若注册的路径与当前可执行文件不同会重新注册。系统策略可能阻止后台启动。
 - **Windows**：检查 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `draft` 项；提权运行时也检查 `HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`。开启和关闭应使用相同权限。任务管理器或管理员策略可能影响登录启动；全屏独占程序和部分提权窗口可能影响置顶。
 - **Linux**：自启注册通常位于 `~/.config/autostart/draft.desktop`。需要支持 XDG 自启的桌面会话。托盘需要 AppIndicator 库及支持的面板或扩展；Tauri 在 Linux 不提供托盘点击事件，也不支持关闭左键菜单，因此需右键选择「显示」。Wayland 可能限制置顶，X11 更适合验证。无头冒烟测试不能证明真实托盘图标可见或登录后启动。
 
