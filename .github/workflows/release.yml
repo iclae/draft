@@ -8,6 +8,7 @@ name: release
 on:
   push:
     tags: ['v*']
+    branches: [feat/draft-pack] # TEMP: register workflow, remove before merge
   workflow_dispatch:
 
 permissions:
