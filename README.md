@@ -9,8 +9,9 @@
 | 系统 | 文件 | 说明 |
 | --- | --- | --- |
 | macOS 12+（Intel 与 Apple Silicon 通用） | `draft_<版本>_universal.dmg` | 打开 dmg，把 `draft.app` 拖到「应用程序」。 |
-| Windows 10/11 x64 | `draft_<版本>_x64-setup.exe`（推荐） | 当前用户安装到 `%LOCALAPPDATA%\draft`，不需要管理员权限。 |
-| Windows 10/11 x64 | `draft_<版本>_x64_en-US.msi` | 为所有用户安装到 `C:\Program Files\draft`，需要管理员权限。两种安装包选一种即可。 |
+| Windows 10/11 x64 | `draft_<版本>_x64-setup.exe` | 当前用户安装到 `%LOCALAPPDATA%\draft`，不需要管理员权限。（0.2.0 及以前的 Release 另有 `.msi`，之后不再提供。） |
+
+每个 Release 附 `SHA256SUMS.txt`（0.2.0 之后），可用 `shasum -a 256 -c SHA256SUMS.txt` 核对下载。
 
 **macOS 首次打开**：先把 `draft.app` 拖进「应用程序」，再在「应用程序」里**右键（或按住 Control 点按）`draft` →「打开」→ 在弹窗里点「打开」**。之后直接双击即可。若提示「已损坏」或右键仍打不开，在终端执行：
 
@@ -99,35 +100,62 @@ npm start
 
 ## 打包与发布
 
-安装包由 GitHub Actions 工作流 [`.github/workflows/release.yml`](.github/workflows/release.yml) 构建，使用 [tauri-action](https://github.com/tauri-apps/tauri-action)：
+安装包在本地构建，不再用 GitHub Actions（私有仓库免费分钟数有限，macOS runner 按 10 倍计费）。脚本在 [`scripts/release-local/`](scripts/release-local/)，分工如下：
 
-- macOS：`macos-latest` 上构建 `--target universal-apple-darwin`，产出 `draft_<版本>_universal.dmg`。最低系统版本 12.0（`bundle.macOS.minimumSystemVersion` 与 `MACOSX_DEPLOYMENT_TARGET`），只做 ad-hoc 签名（`signingIdentity: "-"`），工作流会检查两个架构、`LSMinimumSystemVersion` 与 `minos` 都是 12.0。
-- Windows：`windows-latest` 上产出 NSIS `draft_<版本>_x64-setup.exe` 和 `draft_<版本>_x64_en-US.msi`，未签名。
-- 构建前在 Ubuntu 上跑 `npm test`（含 Rust 测试，所以先装 GTK/WebKitGTK 依赖）。PR 和 `master` 由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 只跑 `npm test`。
-- 不做 Developer ID 签名、公证、SmartScreen 信誉或自动更新。
+| 步骤 | 在哪运行 | 做什么 |
+| --- | --- | --- |
+| `bundle-source.sh` | 有网络的 Linux（box） | 把当前提交打成离线源码包 `draft-src-<版本>-<提交>.tar.xz`（不带 Rust 约 70 MB）：`git archive` 源码、`cargo vendor` 的全部 Rust 依赖和指向它的 `src-tauri/.cargo/config.toml`（`offline = true`）、含 macOS 版 Tauri CLI 的 `node_modules`。加 `--with-rust` 时再附带官方 Rust 工具链安装包（版本见 [`scripts/release-local/rust-version`](scripts/release-local/rust-version)，`x86_64-apple-darwin` 主机的 rustc/cargo + x86_64、aarch64 两个 macOS 标准库，约 130 MB），只有 Mac 上还没有这个版本时才需要。 |
+| `build-mac.sh` | Mac，**不联网** | 在解开的源码包里构建 `--target universal-apple-darwin`。Rust 用缓存目录 `~/.cache/draft-release/rust-<版本>/` 里的官方工具链；缓存里没有时，把源码包自带的工具链装进去，以后各版本复用。两者都没有就报错并提示用 `--with-rust` 重新打包。不改系统、不碰 rustup/MacPorts。cargo 的编译结果也放在 `~/.cache/draft-release/target/` 跨版本复用：依赖先同步到固定位置 `~/.cache/draft-release/vendor/`，否则每个源码包路径不同会全部重编。`--fresh-target` 可改为在源码包里从头编译。随后做与原工作流相同的检查（两个架构、`LSMinimumSystemVersion` 与两个架构的 `minos` 都是 12.0、`zh_CN`/`zh-Hans` 本地化、ad-hoc 签名、`codesign --verify`、`hdiutil verify`），产出 `draft_<版本>_universal.dmg` 和 `draft_<版本>_universal.app.tar.gz`。 |
+| `build-windows.sh` | Linux（box） | 按 [Tauri 2 交叉编译指南](https://v2.tauri.app/distribute/windows-installer/#build-windows-apps-on-linux-and-macos)用 `cargo-xwin` 产出 NSIS `draft_<版本>_x64-setup.exe`，检查它是 NSIS 安装程序且内含 x64 `draft.exe`。`.msi` 依赖 WiX，只能在 Windows 上构建，因此不再提供。 |
+| `publish.sh` | box | 为标签 `v<版本>` 创建（或复用）**草稿** Release，上传三个安装包和 `SHA256SUMS.txt` 并核对大小；只有加 `--publish` 才改为正式发布并设为 latest。不会改动已公开的 Release。 |
 
-**只构建、不发布**：在 Actions 页面选 `release` →「Run workflow」，或
+box 一次性准备（Debian/Ubuntu）：
 
 ```bash
-gh workflow run release.yml --ref <分支>
+sudo apt install nsis lld llvm clang 7zip jq xz-utils
+rustup target add x86_64-pc-windows-msvc
+cargo install --locked cargo-xwin   # 首次构建时会下载 MSVC CRT 与 Windows SDK
 ```
 
-安装包作为该次运行的 artifacts 下载，不创建 Release。
+Mac 只需要 Xcode（或 Command Line Tools）和 Node.js。Rust 第一次由源码包带过去（`bundle-source.sh --with-rust`），装进 `~/.cache/draft-release/` 后，以后的源码包就不用再带；升级 Rust 时修改 `scripts/release-local/rust-version`，再用 `--with-rust` 打一次包。缓存目录可用环境变量 `DRAFT_RELEASE_CACHE` 改，删掉它即可完全清理。
 
 **发布新版本**：
 
-1. （首个版本 `v0.1.0` 跳过此步，三处已是 `0.1.0`。）同时修改三处版本号：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`（例如 `0.1.1`），运行 `npm test`（会检查三处一致，并更新 `Cargo.lock`），提交并合入 `master`。
-2. 在 `master` 上打与版本号一致的标签并推送：
+1. 同时修改版本号：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`（`package-lock.json` 与 `Cargo.lock` 里的 `draft` 也一起改），运行 `npm test`（会检查三处一致），提交并合入 `master`。
+2. 在 box 上更新 `master`，打标签并推送（推送标签不再触发任何工作流）：
 
    ```bash
    git switch master && git pull
-   git tag v0.1.1
-   git push origin v0.1.1
+   git tag v0.3.0 && git push origin v0.3.0
    ```
 
-3. 工作流先检查标签等于 `v` + 版本号，再跑测试、创建草稿 Release、两端构建并上传安装包；两端都成功后自动把 Release 改为正式发布。任一端失败时 Release 保持草稿，修好后可在 Actions 里「Re-run failed jobs」，会复用同一个草稿。
+3. box 上打源码包并构建 Windows 安装包：
 
-本地也可以在对应系统上运行 `npm run build`，产物在 `src-tauri/target/release/bundle/`（macOS universal 用 `npm run build -- --target universal-apple-darwin`，产物在 `src-tauri/target/universal-apple-darwin/release/bundle/`）。
+   ```bash
+   scripts/release-local/bundle-source.sh      # 产出 dist/release-local/draft-src-<版本>-<提交>.tar.xz（Mac 还没有缓存的 Rust 时加 --with-rust）
+   scripts/release-local/build-windows.sh      # 产出 dist/release-local/draft_<版本>_x64-setup.exe
+   ```
+
+4. 把源码包拷到 Mac（例如 `~/draft-build/`），解开后离线构建，再把 `out/` 里的 dmg 和 `.app.tar.gz` 拷回 box 的 `dist/release-local/`：
+
+   ```bash
+   tar -xf draft-src-<版本>-<提交>.tar.xz
+   draft-src-<版本>-<提交>/scripts/release-local/build-mac.sh --out ~/draft-build/out
+   ```
+
+5. box 上上传到草稿 Release，检查无误后再公开：
+
+   ```bash
+   export GH_TOKEN=...                         # 有 repo 权限的 token
+   scripts/release-local/publish.sh            # 只创建/更新草稿
+   scripts/release-local/publish.sh --publish  # 确认后公开
+   ```
+
+演练上传可用 `publish.sh --tag v<版本>-test --test`（需先推送该临时标签，只建草稿，不允许 `--publish`），用完在 GitHub 上删除草稿和标签。
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) 只保留手动「Run workflow」作为备用：在 GitHub 上构建两端安装包作为 artifacts，不创建 Release，同样消耗 Actions 分钟数。PR 和 `master` 仍由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在 Linux 上跑 `npm test`。不做 Developer ID 签名、公证、SmartScreen 信誉或自动更新。
+
+开发时也可以直接在对应系统上运行 `npm run build`，产物在 `src-tauri/target/release/bundle/`。
 
 ## 图标来源与许可
 
