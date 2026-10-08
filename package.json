@@ -1,7 +1,7 @@
 {
   "name": "draft",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "简洁的桌面置顶草稿",
   "scripts": {
     "start": "tauri dev",
