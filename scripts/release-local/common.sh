@@ -16,3 +16,6 @@ sha256_of() {
 }
 
 file_size() { wc -c < "$1" | tr -d ' '; }
+
+# 发版用的 Rust 版本（Mac 离线构建所用工具链的版本，升级时改这个文件）
+release_rust_version() { tr -d '[:space:]' < "$REPO_ROOT/scripts/release-local/rust-version"; }

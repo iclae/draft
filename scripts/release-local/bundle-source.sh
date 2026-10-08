@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
 # 在 box（有网络的 Linux）上运行：把当前提交打成可在 Mac 上离线构建的源码包。
 # 包内含：git archive 的源码、cargo vendor 的全部依赖、指向 vendor 的 .cargo/config.toml、
-# 带 macOS 版 Tauri CLI 的 node_modules，以及（默认）官方 Rust 工具链安装包
-# （x86_64-apple-darwin 主机的 rustc/cargo + x86_64、aarch64 两个 macOS 标准库）。
+# 带 macOS 版 Tauri CLI 的 node_modules。
+# 加 --with-rust 时再附带官方 Rust 工具链安装包（版本见 scripts/release-local/rust-version；
+# x86_64-apple-darwin 主机的 rustc/cargo + x86_64、aarch64 两个 macOS 标准库，约 130 MB）。
+# Mac 只在第一次、或 rust-version 升级后需要它：build-mac.sh 会把它装进 Mac 上的缓存目录，之后复用。
 #
-# 用法：scripts/release-local/bundle-source.sh [--out 目录] [--rust-version 1.99.0]
-#        [--rust-host x86_64-apple-darwin|aarch64-apple-darwin] [--no-rust] [--allow-dirty]
+# 用法：scripts/release-local/bundle-source.sh [--out 目录] [--with-rust]
+#        [--rust-host x86_64-apple-darwin|aarch64-apple-darwin] [--allow-dirty]
 # 产物：<目录>/draft-src-<版本>-<短提交号>.tar.gz（默认目录 dist/release-local）
 source "$(dirname "$0")/common.sh"
 
 OUT="$REPO_ROOT/dist/release-local"
-RUST_VERSION="$(rustc --version 2>/dev/null | awk '{print $2}')"
+RUST_VERSION="$(release_rust_version)"
 RUST_HOST="x86_64-apple-darwin"
-WITH_RUST=1
+WITH_RUST=0
 ALLOW_DIRTY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
-    --rust-version) RUST_VERSION="$2"; shift 2 ;;
+    --with-rust) WITH_RUST=1; shift ;;
     --rust-host) RUST_HOST="$2"; shift 2 ;;
-    --no-rust) WITH_RUST=0; shift ;;
     --allow-dirty) ALLOW_DIRTY=1; shift ;;
     *) die "未知参数 $1" ;;
   esac
@@ -65,7 +66,6 @@ done
 rm -rf "$SRC"/node_modules/@tauri-apps/cli-linux-* "$SRC"/node_modules/@tauri-apps/cli-win32-*
 
 if [ "$WITH_RUST" = 1 ]; then
-  [ -n "$RUST_VERSION" ] || die "无法确定 Rust 版本，请用 --rust-version 指定"
   CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/draft-release-local/rust-$RUST_VERSION"
   mkdir -p "$CACHE" "$SRC/toolchain"
   say "下载 Rust $RUST_VERSION（主机 $RUST_HOST）"
@@ -86,4 +86,9 @@ fi
 say "打包"
 tar -czf "$OUT/$NAME.tar.gz" -C "$WORK" "$NAME"
 echo "$OUT/$NAME.tar.gz ($(du -h "$OUT/$NAME.tar.gz" | cut -f1))"
+if [ "$WITH_RUST" = 1 ]; then
+  echo "已附带 Rust $RUST_VERSION 工具链"
+else
+  echo "未附带 Rust 工具链：Mac 上需已缓存 Rust $RUST_VERSION（首次或升级 rust-version 后请加 --with-rust 重新打包）"
+fi
 echo "拷到 Mac 后：tar -xzf $NAME.tar.gz && $NAME/scripts/release-local/build-mac.sh"
