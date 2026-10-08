@@ -5,7 +5,7 @@
 # 缓存里没有时，用源码包自带的 toolchain/（bundle-source.sh --with-rust 打的包）装进缓存，以后各版本复用；
 # 两者都没有就报错。不改动系统，也不碰 rustup/MacPorts。
 # 缓存目录默认 ~/.cache/draft-release，可用环境变量 DRAFT_RELEASE_CACHE 改。
-# cargo 的 target/ 也放在缓存里（<缓存>/target），跨版本复用依赖的编译结果；
+# cargo 的 target/ 也放在缓存里（<缓存>/target，vendor 同步到 <缓存>/vendor），跨版本复用依赖的编译结果；
 # 设了 CARGO_TARGET_DIR 时以它为准，加 --fresh-target 则用源码包内的 src-tauri/target 从头编译。
 #
 # 用法：<源码包目录>/scripts/release-local/build-mac.sh [--out 目录] [--fresh-target]
@@ -89,6 +89,16 @@ if [ "$FRESH_TARGET" = 1 ]; then
   export CARGO_TARGET_DIR="$REPO_ROOT/src-tauri/target"
 else
   export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$CACHE_ROOT/target}"
+  # 依赖的编译结果按 vendor 目录的绝对路径区分，每个源码包解开的位置都不同，直接用会全部重编。
+  # 所以把 vendor/ 同步到固定位置 <缓存>/vendor 再让 cargo 用它：按内容比较、不带 -t，
+  # 内容没变的文件保留旧的修改时间，带 build.rs 的依赖才不会被判定为已修改；--delete 保证与本包完全一致。
+  need rsync
+  VENDOR_CACHE="$CACHE_ROOT/vendor"
+  mkdir -p "$VENDOR_CACHE"
+  say "同步 vendor/ 到 $VENDOR_CACHE"
+  rsync -rlpc --delete vendor/ "$VENDOR_CACHE/"
+  sed -i '' "s#^directory = \"../vendor\"#directory = \"$VENDOR_CACHE\"#" src-tauri/.cargo/config.toml
+  grep -q "directory = \"$VENDOR_CACHE\"" src-tauri/.cargo/config.toml || die "改写 src-tauri/.cargo/config.toml 失败"
 fi
 mkdir -p "$CARGO_TARGET_DIR"
 say "cargo target 目录：$CARGO_TARGET_DIR"
