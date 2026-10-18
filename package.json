@@ -8,8 +8,10 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "tauri": "tauri",
-    "test": "node scripts/check-version.cjs && node scripts/sync-verify-draft-mirrors.cjs --check && node tests/ui.test.cjs && cargo test --manifest-path src-tauri/Cargo.toml",
-    "smoke": "DRAFT_SMOKE=1 tauri dev"
+    "test": "node scripts/check-version.cjs && node scripts/sync-verify-draft-mirrors.cjs --check && node tests/ui.test.cjs && node tests/check-file-tokens.test.cjs && cargo test --manifest-path src-tauri/Cargo.toml",
+    "smoke": "DRAFT_SMOKE=1 tauri dev",
+    "prepare": "node scripts/install-git-hooks.cjs",
+    "check:tokens": "node scripts/check-file-tokens.cjs --all"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
