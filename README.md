@@ -88,7 +88,7 @@ npm start
    5c. 点「恢复默认归档文件夹」：菜单项回到「（默认）」，该项置灰，`archiveDir` 为空，再归档文件回到默认 `archive/`。
 6. 关窗应隐藏但不退出；未设置召唤热键时 Ctrl/Cmd+Shift+空格不应唤起草稿。托盘「设置召唤热键」后按下空闲组合应写入 `globalShortcut` 并切换显示；冲突组合应失败并保留原值。Escape 仍隐藏，托盘左键或右键「显示」应恢复窗口。托盘「退出」应结束进程并移除图标。
 
-`npm test` 使用 Node.js 内置测试运行器验证置顶切换、失败反馈、草稿恢复/保存、Escape 隐藏和托盘热键捕获文案、归档请求的清空与失败保留，使用 Rust 测试验证旧文件兼容、文字、置顶、自启、召唤热键的保存读取、损坏文件备份，以及归档文件的命名与不覆盖、自定义目录缺失时报错且不创建、归档目录菜单文案与长路径截断。这些测试不代替 Windows/macOS 的真实托盘、全局热键和剪贴板实测。
+`npm test` 使用 Node.js 内置测试运行器验证置顶切换、失败反馈、草稿恢复/保存、Escape 隐藏和托盘热键捕获文案、归档请求的清空与失败保留，在临时仓库里验证提交前文件大小检查的拦截与放行，使用 Rust 测试验证旧文件兼容、文字、置顶、自启、召唤热键的保存读取、损坏文件备份，以及归档文件的命名与不覆盖、自定义目录缺失时报错且不创建、归档目录菜单文案与长路径截断。这些测试不代替 Windows/macOS 的真实托盘、全局热键和剪贴板实测。
 
 ## 自启与平台注意
 
@@ -97,6 +97,16 @@ npm start
 - **macOS 12+**：保持最低版本 12.0。自启插件固定为 2.5.1，使用 LaunchAgent，注册文件为 `~/Library/LaunchAgents/draft.plist`，不依赖 macOS 13+ 的 SMAppService。安装包通过 `src-tauri/Info.plist` 声明中文本地化（`CFBundleDevelopmentRegion` 为 `zh_CN`，`CFBundleLocalizations` 含 `zh-Hans`），系统文件夹选择器等原生面板随系统语言显示中文。从临时位置运行时拒绝开启自启，且不改写已有注册；从固定位置启动时，若注册的路径与当前可执行文件不同会重新注册。系统策略可能阻止后台启动。
 - **Windows**：检查 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `draft` 项；提权运行时也检查 `HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`。开启和关闭应使用相同权限。任务管理器或管理员策略可能影响登录启动；全屏独占程序和部分提权窗口可能影响置顶。
 - **Linux**：自启注册通常位于 `~/.config/autostart/draft.desktop`。需要支持 XDG 自启的桌面会话。托盘需要 AppIndicator 库及支持的面板或扩展；Tauri 在 Linux 不提供托盘点击事件，也不支持关闭左键菜单，因此需右键选择「显示」。Wayland 可能限制置顶，X11 更适合验证。无头冒烟测试不能证明真实托盘图标可见或登录后启动。
+
+## 提交前检查（文件大小）
+
+`pre-commit` 钩子会拦下估算超过 5000 token 的文件（token = 字节数 ÷ 4，约 20,000 字节），免得单个文件大到 agent 读不完。只查本次暂存的新增、修改、重命名文件，量的是暂存内容，删除不受影响。被拦时会列出文件、估算 token 数，并说明怎么拆分。
+
+- **安装**：`npm install`（或 `npm ci`）时 `prepare` 会运行 `scripts/install-git-hooks.cjs`，把本仓库的 `core.hooksPath` 设为 `.githooks`。也可以手动执行 `git config core.hooksPath .githooks`。脚本只用 Node 内置模块，Windows（Git for Windows）、macOS、Linux 都能用。
+- **原有钩子**：设了 `core.hooksPath` 后 git 不再运行全局 `core.hooksPath` 或 `.git/hooks` 里的钩子，所以 `.githooks/pre-commit` 和 `commit-msg` 跑完自己的部分后会接着运行原本生效的同名钩子。
+- **全量检查**：`npm run check:tokens` 按同样规则检查索引里的全部文件，并提示白名单里哪些行已经可以删。
+- **紧急跳过**：`git commit --no-verify`。
+- **维护**：规则都在根目录的 [`.token-limit-ignore`](.token-limit-ignore)。`[ignore]` 段用类似 `.gitignore` 的写法，只放不是 agent 手写的文件（lockfile、生成代码、vendored 的 pstack skills、图片字体等二进制）；git 判定为二进制的文件总是跳过。`[allowlist]` 段是过渡期白名单，写精确路径，放的是加检查时已经超限的手写文件（`README.md`、`src-tauri/src/lib.rs`、`.cursor/skills/verify-draft/scripts/control.ps1`），拆到上限以内后删掉对应行，不要往里加新文件。
 
 ## 打包与发布
 
