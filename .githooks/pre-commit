@@ -1,0 +1,12 @@
+#!/bin/sh
+# 拦下估算超过 5000 token 的暂存文件（规则见 scripts/check-file-tokens.cjs 和 .token-limit-ignore），
+# 再接着运行原本生效的 pre-commit。紧急情况可用 git commit --no-verify 跳过。
+[ -n "$DRAFT_HOOK_CHAINED" ] && exit 0
+. "$(dirname "$0")/_chain.sh"
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "pre-commit：找不到 node，无法检查文件大小。请安装 Node.js 20+ 并加入 PATH，或用 git commit --no-verify 跳过。" >&2
+  exit 1
+fi
+node "$(git rev-parse --show-toplevel)/scripts/check-file-tokens.cjs" || exit $?
+chain_previous_hook pre-commit "$@"

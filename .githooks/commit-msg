@@ -1,0 +1,5 @@
+#!/bin/sh
+# 本仓库自己没有 commit-msg 规则，只把原本生效的 commit-msg（全局或 .git/hooks）接着运行。
+[ -n "$DRAFT_HOOK_CHAINED" ] && exit 0
+. "$(dirname "$0")/_chain.sh"
+chain_previous_hook commit-msg "$@"
