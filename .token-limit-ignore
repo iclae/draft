@@ -1,0 +1,80 @@
+# pre-commit 文件大小检查（scripts/check-file-tokens.cjs）的忽略清单。
+# 估算：token ≈ 字节数 / 4，上限 5000 token（约 20,000 字节）。
+#
+# 写法接近 .gitignore：
+#   - 以 # 开头的行和空行忽略
+#   - 不含 / 的模式匹配任意目录下的文件名，例如 *.png
+#   - 含 / 的模式从仓库根目录算起，开头的 / 可省略，例如 src-tauri/gen/
+#   - 以 / 结尾表示整个目录；* 不跨目录，** 跨任意层目录，? 匹配一个字符
+#   - 以 ! 开头表示取消忽略；按从上到下的顺序，最后一条匹配的生效
+# 另外，git 判定为二进制（前 8000 字节含 NUL）的文件总是跳过，不必写在这里。
+
+[ignore]
+# 只放「不是 agent 手写」的文件：lockfile、生成代码、第三方原样拷贝、二进制资源。
+# 手写代码过大请拆分，不要加到这里。
+
+# lockfile：由 npm / cargo / npx skills 生成
+package-lock.json
+npm-shrinkwrap.json
+yarn.lock
+pnpm-lock.yaml
+Cargo.lock
+skills-lock.json
+
+# Tauri 生成的代码与 schema（src-tauri/.gitignore 已忽略，防止误加）
+src-tauri/gen/
+src-tauri/target/
+*.min.js
+*.min.css
+*.map
+
+# 图片、图标、字体、音视频、压缩包、安装包等二进制资源
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.ico
+*.icns
+*.svg
+*.pdf
+*.ttf
+*.otf
+*.woff
+*.woff2
+*.mp3
+*.mp4
+*.mov
+*.wav
+*.zip
+*.gz
+*.xz
+*.tar
+*.dmg
+*.exe
+*.msi
+*.bundle
+*.bundle.local
+
+# 第三方原样拷贝：backnotprop/pstack 的 skills（见 PSTACK-VENDOR.md、skills-lock.json）
+# 与它的许可证。用 npx skills update -p 刷新，不在本仓库手改。
+third_party/
+skills/
+.agents/skills/
+.claude/skills/
+.codex/skills/
+.cursor/skills/
+# verify-draft 是本应用自己写的 skill，要检查
+!.agents/skills/verify-draft/
+!.claude/skills/verify-draft/
+!.codex/skills/verify-draft/
+!.cursor/skills/verify-draft/
+
+[allowlist]
+# 过渡期白名单：加检查时就已超限的手写文件，写精确路径。
+# 只是暂时放行，免得改到它们的无关提交被拦。拆分到上限以内后请删掉对应行，
+# npm run check:tokens 会提示哪些行已经可以删。不要往这里加新文件。
+README.md
+src-tauri/src/lib.rs
+.cursor/skills/verify-draft/scripts/control.ps1
