@@ -189,10 +189,21 @@ fn show_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
+    let visible = window.is_visible().unwrap_or(false);
+    let focused = window.is_focused().unwrap_or(false);
+    // 点窗外后窗口仍可见、WKWebView 仍是非 key window 的 first responder；
+    // 只 show/set_focus 不会重置响应链。Escape 的 hide→show 可以，所以先藏再显示。
+    if should_reset_webview_before_show(visible, focused) {
+        let _ = window.hide();
+    }
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
     restore_editor_focus(&window);
+}
+
+fn should_reset_webview_before_show(visible: bool, focused: bool) -> bool {
+    visible && !focused
 }
 
 /// 窗口 `set_focus` 只让 NSWindow 成为前台；macOS 上 WKWebView 仍可能不是 first responder，
@@ -210,6 +221,13 @@ fn restore_main_editor_focus(window: &tauri::Window) {
         return;
     };
     restore_editor_focus(&main);
+}
+
+fn release_main_editor_focus(window: &tauri::Window) {
+    if window.label() != "main" {
+        return;
+    }
+    let _ = window.emit("release-editor", ());
 }
 
 fn should_restore_editor_on_focus(window_label: &str, focused: bool) -> bool {
@@ -795,8 +813,12 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
             }
-            WindowEvent::Focused(true) if should_restore_editor_on_focus(window.label(), true) => {
-                restore_main_editor_focus(window);
+            WindowEvent::Focused(focused) => {
+                if should_restore_editor_on_focus(window.label(), *focused) {
+                    restore_main_editor_focus(window);
+                } else if window.label() == "main" && !*focused {
+                    release_main_editor_focus(window);
+                }
             }
             _ => {}
         })
@@ -890,5 +912,13 @@ mod hotkey_label_tests {
         assert!(should_restore_editor_on_focus("main", true));
         assert!(!should_restore_editor_on_focus("main", false));
         assert!(!should_restore_editor_on_focus("other", true));
+    }
+
+    #[test]
+    fn unfocused_visible_window_hides_before_show() {
+        assert!(should_reset_webview_before_show(true, false));
+        assert!(!should_reset_webview_before_show(true, true));
+        assert!(!should_reset_webview_before_show(false, false));
+        assert!(!should_reset_webview_before_show(false, true));
     }
 }

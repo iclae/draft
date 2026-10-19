@@ -184,6 +184,7 @@ async function archiveDraft() {
 }
 
 listen("focus-editor", focusEditor);
+listen("release-editor", releaseEditorFocus);
 listen("archive-request", archiveDraft);
 listen("font-size", (event) => applyFontSize(event.payload));
 listen("autostart-blocked", (event) => showError(event.payload));

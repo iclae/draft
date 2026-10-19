@@ -423,6 +423,10 @@ test("失焦时松开编辑区，避免再次显示时点击已聚焦的 textare
   ui.windowEvents.blur();
   assert.equal(editor.focused, false);
   assert.equal(ui.document.activeElement, null);
+  editor.focus();
+  ui.listeners["release-editor"]();
+  assert.equal(editor.focused, false);
+  assert.equal(ui.document.activeElement, null);
   ui.document.hidden = true;
   ui.events.visibilitychange();
   assert.equal(editor.focused, false);
@@ -435,6 +439,8 @@ test("后端在窗口获得焦点时聚焦 webview 并通知编辑区", () => {
   const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
   assert.match(lib, /fn restore_editor_focus/);
   assert.match(lib, /as_ref\(\)\.set_focus\(\)/);
-  assert.match(lib, /WindowEvent::Focused\(true\)/);
+  assert.match(lib, /WindowEvent::Focused\(focused\)/);
   assert.match(lib, /should_restore_editor_on_focus/);
+  assert.match(lib, /fn should_reset_webview_before_show/);
+  assert.match(lib, /release-editor/);
 });
