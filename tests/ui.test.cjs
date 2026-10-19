@@ -5,26 +5,32 @@ const vm = require("node:vm");
 
 const FONT_STEPS = [12, 13, 14, 15, 16, 18, 20, 24, 28, 32];
 
-function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, failArchive = false, fontSize, failFont = false, platform = "Win32" } = {}) {
+function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, failArchive = false, fontSize, failFont = false, platform = "Win32", hasFocus = true } = {}) {
   let currentFont = fontSize ?? 15;
   const elements = new Map();
   const calls = [];
   const timers = [];
   const events = {};
+  const windowEvents = {};
   const listeners = {};
   const cancelled = new Set();
   const document = {
+    hidden: false,
+    activeElement: null,
+    hasFocus() { return hasFocus; },
     getElementById(id) {
       if (!elements.has(id)) {
-        elements.set(id, {
+        const el = {
           value: "", textContent: "", hidden: true, disabled: false,
           attributes: {}, handlers: {},
           style: { props: {}, setProperty(name, value) { this.props[name] = value; } },
           setAttribute(name, value) { this.attributes[name] = String(value); },
           getAttribute(name) { return this.attributes[name]; },
           addEventListener(name, handler) { this.handlers[name] = handler; },
-          focus() { this.focused = true; },
-        });
+          focus() { this.focused = true; document.activeElement = this; },
+          blur() { this.focused = false; if (document.activeElement === this) document.activeElement = null; },
+        };
+        elements.set(id, el);
       }
       return elements.get(id);
     },
@@ -33,7 +39,8 @@ function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, fa
   vm.runInNewContext(readFileSync("src/main.js", "utf8"), {
     document,
     navigator: { platform },
-    window: { __TAURI__: {
+    window: {
+      __TAURI__: {
       core: { async invoke(command, args) {
         calls.push({ command, args });
         if (command === "load_draft") {
@@ -54,7 +61,9 @@ function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, fa
         if (command === "archive_draft" && failArchive) throw "归档文件夹不可用：D:\\Notes";
       } },
       event: { listen(name, handler) { listeners[name] = handler; } },
-    } },
+    },
+      addEventListener(name, handler) { windowEvents[name] = handler; },
+    },
     clearTimeout(id) { cancelled.add(id); },
     setTimeout(callback) { timers.push(callback); return timers.length - 1; },
   });
@@ -63,7 +72,7 @@ function openDraft({ alwaysOnTop = true, failPin = false, failHotkey = false, fa
       if (!cancelled.has(id)) { cancelled.add(id); await callback(); }
     }
   };
-  return { elements, calls, timers, events, listeners, firePending };
+  return { elements, calls, timers, events, windowEvents, listeners, firePending, document, setHasFocus(next) { hasFocus = next; } };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -391,4 +400,41 @@ test("字号保存失败时显示中文错误且不改编辑区", async () => {
   assert.equal(ui.elements.get("error").hidden, false);
   assert.equal(ui.elements.get("error").textContent, "字体大小设置失败，请重试。");
   assert.equal(ui.elements.get("editor").style.props["--editor-font-size"], undefined);
+});
+
+test("窗口未成为前台时不把编辑区标成已聚焦，真正获得焦点后再聚焦", async () => {
+  const ui = openDraft({ hasFocus: false });
+  await settle();
+  const editor = ui.elements.get("editor");
+  assert.notEqual(editor.focused, true);
+  ui.listeners["focus-editor"]();
+  assert.notEqual(editor.focused, true);
+  ui.setHasFocus(true);
+  ui.windowEvents.focus();
+  assert.equal(editor.focused, true);
+  assert.equal(ui.document.activeElement, editor);
+});
+
+test("失焦时松开编辑区，避免再次显示时点击已聚焦的 textarea 无效", async () => {
+  const ui = openDraft();
+  await settle();
+  const editor = ui.elements.get("editor");
+  assert.equal(editor.focused, true);
+  ui.windowEvents.blur();
+  assert.equal(editor.focused, false);
+  assert.equal(ui.document.activeElement, null);
+  ui.document.hidden = true;
+  ui.events.visibilitychange();
+  assert.equal(editor.focused, false);
+  ui.document.hidden = false;
+  ui.events.visibilitychange();
+  assert.equal(editor.focused, true);
+});
+
+test("后端在窗口获得焦点时聚焦 webview 并通知编辑区", () => {
+  const lib = readFileSync("src-tauri/src/lib.rs", "utf8");
+  assert.match(lib, /fn restore_editor_focus/);
+  assert.match(lib, /as_ref\(\)\.set_focus\(\)/);
+  assert.match(lib, /WindowEvent::Focused\(true\)/);
+  assert.match(lib, /should_restore_editor_on_focus/);
 });
