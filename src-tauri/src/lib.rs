@@ -189,10 +189,49 @@ fn show_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
+    let visible = window.is_visible().unwrap_or(false);
+    let focused = window.is_focused().unwrap_or(false);
+    // 点窗外后窗口仍可见、WKWebView 仍是非 key window 的 first responder；
+    // 只 show/set_focus 不会重置响应链。Escape 的 hide→show 可以，所以先藏再显示。
+    if should_reset_webview_before_show(visible, focused) {
+        let _ = window.hide();
+    }
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
+    restore_editor_focus(&window);
+}
+
+fn should_reset_webview_before_show(visible: bool, focused: bool) -> bool {
+    visible && !focused
+}
+
+/// 窗口 `set_focus` 只让 NSWindow 成为前台；macOS 上 WKWebView 仍可能不是 first responder，
+/// 前端此时 `textarea.focus()` 会把 DOM 标成已聚焦，但系统不显示插入符、点击也不再触发 focus。
+fn restore_editor_focus(window: &tauri::WebviewWindow) {
+    let _ = window.as_ref().set_focus();
     let _ = window.emit("focus-editor", ());
+}
+
+fn restore_main_editor_focus(window: &tauri::Window) {
+    if window.label() != "main" {
+        return;
+    }
+    let Some(main) = window.app_handle().get_webview_window("main") else {
+        return;
+    };
+    restore_editor_focus(&main);
+}
+
+fn release_main_editor_focus(window: &tauri::Window) {
+    if window.label() != "main" {
+        return;
+    }
+    let _ = window.emit("release-editor", ());
+}
+
+fn should_restore_editor_on_focus(window_label: &str, focused: bool) -> bool {
+    window_label == "main" && focused
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -736,7 +775,7 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_always_on_top(draft.always_on_top);
                 let _ = window.set_focus();
-                let _ = window.emit("focus-editor", ());
+                restore_editor_focus(&window);
             }
 
             app.manage(AppState {
@@ -769,11 +808,19 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            WindowEvent::Focused(focused) => {
+                if should_restore_editor_on_focus(window.label(), *focused) {
+                    restore_main_editor_focus(window);
+                } else if window.label() == "main" && !*focused {
+                    release_main_editor_focus(window);
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             load_draft,
@@ -858,5 +905,20 @@ mod hotkey_label_tests {
     #[test]
     fn current_platform_matches_target() {
         assert_eq!(CURRENT_SHORTCUT_PLATFORM == Mac, cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn main_window_gaining_focus_restores_editor() {
+        assert!(should_restore_editor_on_focus("main", true));
+        assert!(!should_restore_editor_on_focus("main", false));
+        assert!(!should_restore_editor_on_focus("other", true));
+    }
+
+    #[test]
+    fn unfocused_visible_window_hides_before_show() {
+        assert!(should_reset_webview_before_show(true, false));
+        assert!(!should_reset_webview_before_show(true, true));
+        assert!(!should_reset_webview_before_show(false, false));
+        assert!(!should_reset_webview_before_show(false, true));
     }
 }

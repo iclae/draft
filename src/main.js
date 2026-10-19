@@ -27,8 +27,20 @@ function scheduleSave() {
   }, 250);
 }
 
+function canFocusEditor() {
+  if (document.hidden) return false;
+  if (typeof document.hasFocus === "function" && !document.hasFocus()) return false;
+  return true;
+}
+
 function focusEditor() {
+  if (!canFocusEditor()) return;
+  if (document.activeElement === editor) editor.blur();
   editor.focus();
+}
+
+function releaseEditorFocus() {
+  if (document.activeElement === editor) editor.blur();
 }
 
 function updatePin(on) {
@@ -172,6 +184,7 @@ async function archiveDraft() {
 }
 
 listen("focus-editor", focusEditor);
+listen("release-editor", releaseEditorFocus);
 listen("archive-request", archiveDraft);
 listen("font-size", (event) => applyFontSize(event.payload));
 listen("autostart-blocked", (event) => showError(event.payload));
@@ -179,6 +192,13 @@ listen("hotkey-capture", () => {
   capturingHotkey = true;
   showError("请按下召唤热键，按 Escape 取消。");
   focusEditor();
+});
+
+window.addEventListener("focus", focusEditor);
+window.addEventListener("blur", releaseEditorFocus);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) releaseEditorFocus();
+  else focusEditor();
 });
 
 init();
