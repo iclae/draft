@@ -832,8 +832,14 @@ pub fn run() {
             step_font_size,
             reset_font_size
         ])
-        .run(tauri::generate_context!())
-        .expect("运行草稿应用失败");
+        .build(tauri::generate_context!())
+        .expect("运行草稿应用失败")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_window(_app);
+            }
+        });
 }
 
 #[cfg(test)]
