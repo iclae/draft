@@ -7,11 +7,18 @@ src/index.html 中的置顶图标采用 Bootstrap Icons 的 pin-fill 和 pin-ang
 斜向图钉源码：https://github.com/twbs/icons/blob/main/icons/pin-angle-fill.svg
 许可：https://github.com/twbs/icons/blob/main/LICENSE
 许可类型：MIT。图形路径保留原样，仅调整尺寸和无障碍属性。
+
+src-tauri/icons/app-icon.svg 中的应用图标采用 Phosphor Icons 的 note-pencil-fill。
+源码：https://github.com/phosphor-icons/core/blob/main/assets/fill/note-pencil-fill.svg
+许可：https://github.com/phosphor-icons/core/blob/main/LICENSE
+许可类型：MIT。保留原图形路径，调整尺寸和颜色并添加圆角底板。
+
 以下保留版权及许可原文，以满足再分发条件：
 
 The MIT License (MIT)
 
 Copyright (c) 2019-2024 The Bootstrap Authors
+Copyright (c) 2023 Phosphor Icons
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
